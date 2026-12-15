@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How a transformer works</title>
+<meta name="description" content="A real, tiny transformer running in your browser: tokens, embeddings, attention, encoder and decoder, and how it picks the next word.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2300463c'/%3E%3Cpath d='M3 4h10v3H3z' fill='%23e6f5c8'/%3E%3Cpath d='M3 9h4v3H3z' fill='%23ff6f59'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav aria-label="Lessons"><div><a href="transformer.html" aria-current="page">1. Transformer</a><a href="training.html">2. Training</a><a href="index.html">3. Engine race</a></div></nav>
+
+<style>
+#live{padding-top:clamp(24px,3.5vw,44px)}#live .in{gap:18px}
+#story{font-size:18px;line-height:2.9;max-width:none;color:#fff}#story select{margin:0 2px;padding:0 6px}
+.stage{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:24px clamp(20px,4vw,56px);align-items:start}
+#live .w{font-size:17px;min-height:46px}
+@media(max-width:760px){.stage{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band deep" id="live"><div class="in">
+<h1>A transformer writes one word at a time</h1>
+<p>This is a real transformer, not a recording. It has <span class="np"></span> learned numbers, it knows <span class="nv"></span> words, and it runs in your browser. Change the story, then let it answer.</p>
+<p id="story"></p>
+<div class="row"><button type="button" id="one">Write next word</button><button type="button" id="auto" class="ghost">Write the whole answer</button><button type="button" id="clear" class="ghost">Start again</button></div>
+<div class="stage">
+<div class="col"><h3>What it looks at</h3><div class="words" id="lw"></div><p class="note" id="lnote"></p></div>
+<div class="col"><h3>Its guesses for the next word</h3><div class="bars named" id="lb" aria-live="polite"></div></div>
+</div>
+<p>Every answer comes from the same loop: turn the text into numbers, let the words look at each other, score every word it knows, pick one, add it to the text, and repeat. The rest of this page opens up each step.</p>
+</div></section>
+
+<style>
+.piece{display:inline-block;padding:3px 8px;border-radius:4px;font-size:17px;white-space:pre;background:var(--empty)}
+.piece.m{background:var(--l);color:var(--bg)}.piece.grown{background:color-mix(in srgb,var(--g) 32%,var(--bg))}
+#corpus{display:grid;gap:8px}#corpus div{display:flex;flex-wrap:wrap;gap:3px}
+#gout{display:flex;flex-wrap:wrap;gap:4px}#gout span{display:grid;justify-items:center;border-radius:4px;padding:4px 7px;font-size:16px;white-space:pre;line-height:1.3}#gout small{font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums}
+</style>
+<section class="band" id="tokens"><div class="in">
+<h2>First, text is cut into tokens</h2>
+<p>A model works with numbers, so text is cut into pieces and each piece gets an ID. Whole words would need an endless list, and single letters would make the text very long. Byte pair encoding (BPE) finds a middle way: start from letters, then keep joining the pair that appears most often.</p>
+<div class="two">
+<div class="col"><h3>Watch the pieces grow</h3><div id="corpus"></div><p id="bnote" style="min-height:3.2em"></p><div class="row"><button type="button" id="bstep">Join next pair</button><button type="button" id="breset" class="ghost">Back to letters</button></div></div>
+<div class="col"><h3>Try GPT-2’s real tokenizer</h3><label for="gt" class="note">Type anything. GPT-2 has 50,257 tokens.</label><textarea id="gt">Where is the library? 圖書館在哪裡？</textarea><div id="gout"></div><p class="note" id="gnote"></p></div>
+</div>
+<p>GPT-2 learned its pieces mostly from English. Chinese often breaks into several tokens per character, shown as “byte” pieces above, so the same sentence costs more. Newer models use larger vocabularies with more languages, which helps. Our tiny model skips this step: one word is one token.</p>
+</div></section>
+
+<style>
+.strip{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:1px}.strip i{aspect-ratio:1;border-radius:1px}
+#map{display:grid;grid-template-columns:52px repeat(18,minmax(0,1fr));gap:2px;font-size:13px}#map i{aspect-ratio:1;border-radius:2px}#map button{all:unset;cursor:pointer;text-align:right;padding-right:6px;font-size:13px;line-height:1;align-self:center;font-weight:500;color:var(--c)}#map button[aria-pressed=true]{font-weight:700;text-decoration:underline;text-underline-offset:3px}#map button:focus-visible{outline:2px solid var(--coral)}#near{min-height:3.2em}
+.lab{display:grid;gap:5px}.lab span{font-size:14px}
+</style>
+<section class="band panel" id="embed"><div class="in">
+<h2>Each token becomes a list of numbers that holds its meaning</h2>
+<p>The list is called an embedding. Ours has 64 numbers per word. Nobody typed them in: they started random, and training moved them. Words used in similar ways tend to end up with similar lists.</p>
+<div class="two">
+<div class="col"><h3>How alike are its words?</h3><div id="map" role="group" aria-label="Similarity between the model’s words"></div><div class="key"><span style="--k:var(--g)">More alike</span><span style="--k:var(--l)">Less alike</span></div><p id="near"></p><p class="note" id="simn"></p></div>
+<div class="col"><h3 id="ew"></h3>
+<div class="lab"><span>Meaning: the word’s 64 numbers</span><div class="strip" id="s1"></div></div>
+<div class="lab"><span>Order: 64 numbers for <b id="ep"></b></span><div class="strip" id="s2"></div></div>
+<div class="lab"><span>Added together: what enters the first layer</span><div class="strip" id="s3"></div></div>
+<label class="note" for="pos">Move the word to another position</label><input type="range" id="pos" min="1" max="20" value="3">
+<div class="key"><span style="--k:var(--g)">Positive</span><span style="--k:var(--l)">Negative</span></div></div>
+</div>
+<p>The second list is needed because attention alone has no sense of word order: the scores between two words would be the same whichever came first. Our model learns one list per position, as GPT-2 does. Most newer models, such as Llama and Qwen, rotate the numbers inside attention instead (RoPE).</p>
+</div></section>
+
+<style>
+#grid{display:grid;gap:2px;font-size:13px;overflow:hidden}#grid i{aspect-ratio:1;border-radius:2px;background:var(--empty)}#grid i.no{background:repeating-linear-gradient(45deg,transparent 0 3px,var(--rule) 3px 4px)}
+#grid button{all:unset;cursor:pointer;text-align:right;padding-right:6px;font-size:13px;line-height:1;align-self:center;white-space:nowrap}#grid button:focus-visible{outline:2px solid var(--coral)}#grid button.on{font-weight:700;color:var(--l)}
+#qkv .bars div{grid-template-columns:70px minmax(0,1fr) 48px;gap:8px;font-size:14px}#qkv .bars u{height:13px}#qkv .bars{gap:3px}
+.defs{display:grid;gap:10px}.defs b{color:var(--l)}
+</style>
+<section class="band" id="attention"><div class="in">
+<h2>Attention lets every word look back at the others</h2>
+<div class="three defs"><p><b>Query.</b> What this word is looking for.</p><p><b>Key.</b> What each earlier word offers, so it can be found.</p><p><b>Value.</b> What that word hands over once it’s found.</p></div>
+<p>All three are made from the word’s numbers by matrices learned in training. A query that matches a key well gets a high score. Softmax turns the scores into shares that add up to 100%, and the word collects that mix of values.</p>
+<div class="row"><label for="hd">Attention head<select id="hd"></select></label><button type="button" class="ghost" id="best">Show the head that finds the answer</button></div>
+<div class="two" id="qkv">
+<div class="col"><h3 id="qh"></h3><div class="bars" id="qb"></div><p class="note" id="qn"></p></div>
+<div class="col"><h3>Every word at once</h3><div id="grid"></div><p class="note">Each row is one word looking left. Click a row’s word. Striped squares are the future: the model is blocked from seeing them, because at that moment they aren’t written yet.</p></div>
+</div>
+<p>Several heads run side by side so the model can look for several things at once. Ours has 4 heads in each of 3 layers, 12 in all. They use the story from the top of the page, so you can change it there and compare.</p>
+</div></section>
+
+<style>
+.lens{display:grid;gap:10px}.lens>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:16px;border-top:1px solid var(--rule);padding-top:10px}
+.lens .bars u{height:16px}.lens .bars{gap:3px}
+.parts{list-style:none;margin:0;padding:0;display:grid;gap:8px}.parts li{background:var(--bg);border-radius:6px;padding:12px 14px}.parts b{display:block}
+</style>
+<section class="band panel" id="block"><div class="in">
+<h2>Stack the same block, and the guess gets better</h2>
+<div class="two">
+<div class="col"><h3>Inside one block</h3><ol class="parts"><li><b>Attention</b>Words exchange information.</li><li><b>Feed-forward network</b>Each word works on what it collected, alone. Most of a block’s learned numbers are here.</li><li><b>Shortcut (residual connection)</b>Each part adds its result to the input instead of replacing it, so nothing is lost on the way up.</li><li><b>Normalization</b>Keeps the numbers in a steady range so training stays stable.</li></ol></div>
+<div class="col"><h3>What our model would say after each block</h3><div class="lens" id="lens"></div><p class="note">Here we read the guess early, before the later blocks have run. Before any block, the model can only echo the word it just read. The middle rows can look odd, because the work is only half done. The bottom row is its real answer.</p></div>
+</div>
+</div></section>
+
+<style>
+.mask{display:grid;gap:3px;max-width:250px}.mask i{aspect-ratio:1;border-radius:3px;background:var(--empty)}.mask i.y{background:color-mix(in srgb,var(--c) 45%,var(--bg))}.mask i.y.on{background:var(--c)}
+.kind{display:grid;gap:12px;align-content:start;border-top:3px solid var(--c);padding-top:14px}
+#kinds .io{min-height:3.2em;font-weight:500}
+</style>
+<section class="band" id="encdec"><div class="in">
+<h2>Encoder reads, decoder writes</h2>
+<p>The first transformer, in 2017, was made for translation and had two halves. Later models kept the half they needed. The difference is which words may look at which. In each square, a row is a word and the filled cells are what it can see.</p>
+<div class="three" id="kinds">
+<div class="kind" style="--c:var(--g)"><h3>Encoder only</h3><div class="mask" data-k="enc"></div><p class="io">Every word sees the whole text, both ways.</p><p>Good for understanding: search, sorting emails, finding names. It doesn’t write text. Example: BERT.</p></div>
+<div class="kind" style="--c:var(--v)"><h3>Decoder only</h3><div class="mask" data-k="dec"></div><p class="io">Every word sees only itself and what came before.</p><p>Good for writing, one word after another. Examples: GPT, Llama, Qwen, and the tiny model on this page.</p></div>
+<div class="kind" style="--c:var(--l)"><h3>Encoder and decoder</h3><div class="mask" data-k="cross"></div><p class="io">The written text (rows) sees all of the source text, then itself so far.</p><p>Good for turning one text into another. Examples: the 2017 transformer, T5, and Whisper, which reads sound.</p></div>
+</div>
+<p>Why did decoder-only win for chat? One simple design handles every task if you write the task as text to continue. “Translate to English: 圖書館 →” needs no separate encoder.</p>
+</div></section>
+
+<style>#temps .bars{max-width:none}#said{display:grid;gap:6px}#said span{background:#0b5a4e;border-radius:5px;padding:8px 12px}</style>
+<section class="band deep" id="temps"><div class="in">
+<h2>The last step is a choice, and you control how bold it is</h2>
+<p>The model never outputs a word. It outputs a score for every word it knows, and a small program picks one. Temperature changes the scores before the pick: low means always the favorite, high gives the others a chance.</p>
+<div class="two">
+<div class="col"><label for="temp"><b id="tl"></b></label><input type="range" id="temp" min="1" max="20" value="10"><div class="bars named" id="tb"></div></div>
+<div class="col"><h3>“Mei’s …” continued five times</h3><div id="said"></div><div class="row"><button type="button" id="roll">Write five more</button></div><p class="note">The model has no story to go on here, so many continuations are equally good.</p></div>
+</div>
+</div></section>
+
+<section class="band" id="scale"><div class="in">
+<h2>Same machine, different size</h2>
+<div style="overflow-x:auto"><table><thead><tr><th scope="col"></th><th scope="col">Tiny model here</th><th scope="col">GPT-2 small (2019)</th></tr></thead><tbody>
+<tr><td>Tokens it knows</td><td class="nv"></td><td>50,257</td></tr><tr><td>Numbers per token</td><td>64</td><td>768</td></tr><tr><td>Heads per block</td><td>4</td><td>12</td></tr><tr><td>Blocks</td><td>3</td><td>12</td></tr><tr><td>Longest text, in tokens</td><td>41</td><td>1,024</td></tr><tr><td>Learned numbers</td><td class="np"></td><td>about 124 million</td></tr></tbody></table></div>
+<p>The tiny model only talks about six people, six objects and six colors. What carries over to the big ones is the mechanism. They add refinements such as RoPE, grouped attention and mixture-of-experts, but the loop at the top of this page is the same.</p>
+<div class="next"><a href="training.html">Next: how it learned all this</a></div>
+<h3>References</h3>
+<ol class="refs">
+<li>Sebastian Raschka, Build a Large Language Model (From Scratch), Manning. Code: <a href="https://github.com/rasbt/LLMs-from-scratch">rasbt/LLMs-from-scratch</a>. The route of these lessons follows its topics; the text, model and animations here are original. Chapters 2 to 4 cover this page in depth, in PyTorch.</li>
+<li>Vaswani and others, <a href="https://arxiv.org/abs/1706.03762">Attention Is All You Need</a>, 2017. The first transformer.</li>
+<li>Sennrich and others, <a href="https://arxiv.org/abs/1508.07909">Neural Machine Translation of Rare Words with Subword Units</a>, 2015. Byte pair encoding for language models.</li>
+<li>Devlin and others, <a href="https://arxiv.org/abs/1810.04805">BERT</a>, 2018. Encoder only.</li>
+<li>Raffel and others, <a href="https://arxiv.org/abs/1910.10683">T5</a>, 2019. Encoder and decoder.</li>
+<li>Su and others, <a href="https://arxiv.org/abs/2104.09864">RoFormer</a>, 2021. Rotary positions (RoPE).</li>
+<li>Tokenizer on this page: <a href="https://github.com/niieani/gpt-tokenizer">gpt-tokenizer</a> (MIT license).</li>
+</ol>
+</div></section>
+
+<script src="model.js"></script><script src="model-dpo.js"></script><script src="nn.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id),all=q=>[...document.querySelectorAll(q)],{vocab,ID,cfg,run,softmax,top,encode}=NN,CK='dpo';
+const NAMES=vocab.slice(1,7),OBJ=vocab.slice(7,13),COL=vocab.slice(13,19),pct=p=>p>=.995?(p>=.9995?'100%':(p*100).toFixed(1)+'%'):p<.01?'<1%':Math.round(p*100)+'%';
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const bar=(w,p,txt=pct(p),c='')=>`<div${c?` style="--c:${c}"`:''}><span>${w==='<end>'?'(stop)':w}</span><u><i style="width:${Math.max(p*100,.4)}%"></i></u><span>${txt}</span></div>`;
+all('.np').forEach(e=>e.textContent=MODEL.params.toLocaleString('en-US'));all('.nv').forEach(e=>e.textContent=vocab.length-1);
+
+/* ---------- live story ---------- */
+const pickers=[['a1',NAMES,0],['o1',OBJ,0],['c1',COL,0],['a2',NAMES,1],['o2',OBJ,1],['c2',COL,1],['qa',NAMES,0],['qo',OBJ,0]];
+const sel=k=>{const [,xs,d]=pickers.find(p=>p[0]===k),label={a:'person',o:'object',c:'color'}[k[0]==='q'?k[1]:k[0]];return `<select id="${k}" aria-label="${k[0]==='q'?'Question':'Story'}: ${label}">${xs.map((x,i)=>`<option${i===d?' selected':''}>${x}</option>`).join('')}</select>`};
+$('story').innerHTML=`${sel('a1')}’s ${sel('o1')} is ${sel('c1')}. ${sel('a2')}’s ${sel('o2')} is ${sel('c2')}.<br>What color is ${sel('qa')}’s ${sel('qo')}?`;
+const val=k=>$(k).value,prompt=()=>encode(`${val('a1')} 's ${val('o1')} is ${val('c1')} . ${val('a2')} 's ${val('o2')} is ${val('c2')} . what color is ${val('qa')} 's ${val('qo')} ?`);
+let base,ids,R,look=null,timer=0,head=[cfg.l-1,0],row=null;
+const ended=()=>ids[ids.length-1]===0;
+function words(el,ids,a,here,click){el.innerHTML=ids.map((w,i)=>`<button type="button" class="w${a[i]>.45?' hot':''}${i===here?' here':''}" style="--a:${Math.sqrt(a[i]||0).toFixed(2)}" data-i="${i}">${w?vocab[w]:'(stop)'}</button>`).join('');
+  el.querySelectorAll('.w').forEach(b=>b.onclick=()=>click(+b.dataset.i))}
+// the head that looks hardest at the color the model is about to say, from the last word of the question
+function finder(r,t,ids){const p=softmax(run(CK,base).logits),w=vocab[p.indexOf(Math.max(...p))];let b=[-1];for(let l=0;l<cfg.l;l++)for(let h=0;h<cfg.h;h++){const s=r.attn[l][h][t].reduce((s,v,u)=>s+(u<base.length&&(vocab[ids[u]]===w?v:COL.includes(vocab[ids[u]])?(COL.includes(w)?-v:v):0)),0);if(s>b[0])b=[s,l,h]}return b.slice(1)}
+function live(){R=run(CK,ended()?ids.slice(0,-1):ids);const T=R.attn[0][0].length,t=look??T-1,[l,h]=finder(R,base.length-1,ids);
+  words($('lw'),ids,R.attn[l][h][t],t,i=>{if(i<T){look=i;live()}});
+  const a=R.attn[l][h][t],m=a.indexOf(Math.max(...a));
+  $('lnote').textContent=`Outlined: the word doing the looking, “${vocab[ids[t]]}”. Brighter words get more of its attention. It looks hardest at “${vocab[ids[m]]}” (${pct(a[m])}). Click any word to see what it looked at. This is one attention head of 12.`;
+  $('lb').innerHTML=ended()?`<p>It chose to stop. Change the story or start again.</p>`:top(softmax(R.logits),5).map(([w,p])=>bar(w,p)).join('');
+  $('one').disabled=$('auto').disabled=ended()||ids.length>=cfg.ctx}
+function write(){const p=softmax(R.logits);ids.push(p.indexOf(Math.max(...p)));look=null;live()}
+function stop(){clearInterval(timer);timer=0}
+function restart(){stop();base=prompt();ids=[...base];look=null;row=base.length-1;live();head=finder(R,row,ids);attention();lens();}
+$('one').onclick=()=>{stop();write()};$('clear').onclick=restart;
+$('auto').onclick=()=>{stop();write();timer=setInterval(()=>ended()||ids.length>=cfg.ctx?stop():write(),still?10:850)};
+$('story').onchange=restart;
+
+/* ---------- attention ---------- */
+$('hd').innerHTML=Array.from({length:cfg.l*cfg.h},(_,i)=>`<option value="${i}">Block ${Math.floor(i/cfg.h)+1}, head ${i%cfg.h+1}</option>`).join('');
+$('hd').onchange=()=>{head=[Math.floor($('hd').value/cfg.h),$('hd').value%cfg.h];attention()};
+$('best').onclick=()=>{row=base.length-1;head=finder(run(CK,base),row,base);attention()};
+function attention(){const r=run(CK,base),[l,h]=head,A=r.attn[l][h],S=r.score[l][h][row],T=base.length,name=i=>vocab[base[i]];$('hd').value=l*cfg.h+h;
+  $('qh').textContent=`“${name(row)}” looks at…`;
+  $('qb').innerHTML=A[row].map((p,i)=>bar(name(i),p)).join('');
+  const o=A[row].map((p,i)=>[p,i]).sort((a,b)=>b[0]-a[0])[0][1];
+  $('qn').textContent=`Strongest match: “${name(o)}”, with a score of ${S[o].toFixed(1)} before softmax. The average score in this row is ${(S.reduce((a,b)=>a+b)/S.length).toFixed(1)}.`;
+  $('grid').style.gridTemplateColumns=`52px repeat(${T},minmax(0,1fr))`;
+  $('grid').innerHTML=A.map((a,t)=>`<button type="button" data-t="${t}" class="${t===row?'on':''}">${name(t)}</button>`+Array.from({length:T},(_,u)=>u>t?'<i class="no"></i>':`<i style="background:color-mix(in srgb,var(--v) ${Math.round(Math.sqrt(a[u])*100)}%,var(--empty))" title="${name(t)} → ${name(u)}: ${pct(a[u])}"></i>`).join('')).join('');
+  $('grid').querySelectorAll('button').forEach(b=>b.onclick=()=>{row=+b.dataset.t;attention()})}
+function lens(){const r=run(CK,base);$('lens').innerHTML=r.lens.map((x,i)=>`<div><b>${i?`After block ${i}`:'Before any block'}</b><div class="bars named">${top(softmax(x),2).map(([w,p])=>bar(w,p)).join('')}</div></div>`).join('')}
+
+/* ---------- byte pair encoding ---------- */
+const corpus=['play','player','playing','stay','staying','stayed','paper'];let W,merges;
+function bpeReset(){W=corpus.map(w=>[...w]);merges=[];bpe()}
+function best(){const c=new Map();W.forEach(w=>w.slice(1).forEach((b,i)=>{const k=w[i]+'|'+b;c.set(k,(c.get(k)||0)+1)}));return [...c].sort((a,b)=>b[1]-a[1])[0]}
+function bpe(){const b=best(),[x,y]=b&&b[1]>1?b[0].split('|'):[];
+  $('corpus').innerHTML=W.map(w=>`<div>${w.map((p,i)=>`<span class="piece${x&&(p===x&&w[i+1]===y||p===y&&w[i-1]===x)?' m':p.length>1?' grown':''}">${p}</span>`).join('')}</div>`).join('');
+  $('bnote').innerHTML=x?`Most common pair: <b>${x}</b> + <b>${y}</b>, seen ${b[1]} times. ${merges.length?'Joined so far: '+merges.join(', ')+'.':''}`:`Done: no pair appears twice. The learned pieces are ${merges.join(', ')}.`;
+  $('bstep').disabled=!x}
+$('bstep').onclick=()=>{const [x,y]=best()[0].split('|');merges.push(x+y);W=W.map(w=>{const o=[];for(let i=0;i<w.length;i++)w[i]===x&&w[i+1]===y?(o.push(x+y),i++):o.push(w[i]);return o});bpe()};
+$('breset').onclick=bpeReset;bpeReset();$('bstep').click();$('bstep').click();
+
+/* ---------- GPT-2 tokenizer ---------- */
+function gpt(){if(!window.GPT2){$('gnote').textContent='Loading the tokenizer…';return}
+  const t=$('gt').value,x=GPT2.encode(t),out=$('gout');out.textContent='';
+  x.slice(0,300).forEach((id,i)=>{const raw=GPT2.raw(id),s=document.createElement('span'),n=document.createElement('small');
+    s.style.background=`color-mix(in srgb,var(${['--g','--v','--l'][i%3]}) 22%,var(--bg))`;s.textContent=typeof raw==='string'?raw.replace(/ /g,'·').replace(/\n/g,'↵'):'byte';n.textContent=id;s.append(n);out.append(s)});
+  const c=[...t].length;$('gnote').textContent=`${c} characters became ${x.length} tokens${x.length>300?' (first 300 shown)':''}. The dot marks a space, which belongs to the piece after it.`}
+$('gt').oninput=gpt;gpt();
+{const s=document.createElement('script');s.src='gpt2-tokenizer.js';s.onload=gpt;s.onerror=()=>$('gnote').textContent='The tokenizer could not be loaded.';document.body.append(s)}
+
+/* ---------- embeddings ---------- */
+const P=NN.weights(CK),tint=c=>`var(${c})`;let chosen='red';
+const kind=w=>NAMES.includes(w)?'--l':OBJ.includes(w)?'--v':COL.includes(w)?'--g':'--soft';
+const WD=vocab.slice(1,19),vec=w=>P.tok.slice(ID[w]*64,ID[w]*64+64),dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0),sim=(a,b)=>dot(vec(a),vec(b))/Math.sqrt(dot(vec(a),vec(a))*dot(vec(b),vec(b)));
+const SIM=WD.map(a=>WD.map(b=>sim(a,b)));
+function strip(el,v){el.innerHTML=Array.from(v,x=>`<i style="background:color-mix(in srgb,var(${x>0?'--g':'--l'}) ${Math.min(100,Math.round(Math.abs(x)*130))}%,var(--empty))"></i>`).join('')}
+function embed(){const i=ID[chosen],p=+$('pos').value-1,e=P.tok.slice(i*64,i*64+64),q=P.pos.slice(p*64,p*64+64);
+  $('ew').textContent=`“${chosen}” as numbers`;$('ep').textContent='position '+(p+1);strip($('s1'),e);strip($('s2'),q);strip($('s3'),e.map((x,j)=>x+q[j]));
+  $('map').innerHTML=WD.map((w,a)=>`<button type="button" data-w="${w}" aria-pressed="${w===chosen}" style="--c:var(${kind(w)})">${w}</button>`+WD.map((u,b)=>`<i title="${w}, ${u}: ${SIM[a][b].toFixed(2)}" style="background:color-mix(in srgb,var(${SIM[a][b]>0?'--g':'--l'}) ${Math.min(100,Math.round(Math.abs(SIM[a][b])*260))}%,var(--bg))"></i>`).join('')).join('');
+  $('map').querySelectorAll('button').forEach(b=>b.onclick=()=>{chosen=b.dataset.w;embed();$('map').querySelector('[aria-pressed=true]').focus()});
+  const n=WD.map((u,b)=>[u,SIM[WD.indexOf(chosen)][b]]).filter(x=>x[0]!==chosen).sort((a,b)=>b[1]-a[1]).slice(0,3);
+  $('near').innerHTML=`Most like “${chosen}”: ${n.map(([u,x])=>`<b>${u}</b> (${x.toFixed(2)})`).join(', ')}.`}
+{let a=[0,0],c=[0,0];WD.forEach((w,i)=>WD.forEach((u,j)=>{if(i===j)return;const g=kind(w)===kind(u)?a:c;g[0]+=SIM[i][j];g[1]++}));
+ $('simn').textContent=`People, objects and colors are in order, six each. Words from the same group score ${(a[0]/a[1]).toFixed(2)} on average, words from different groups ${(c[0]/c[1]).toFixed(2)}. Nobody told the model which words are names, objects or colors. It worked that out from how they are used.`}
+$('pos').oninput=embed;embed();
+
+/* ---------- who may look at whom ---------- */
+const M=all('.mask').map(el=>{const k=el.dataset.k,n=6,c=k==='cross'?11:6;el.style.gridTemplateColumns=k==='cross'?'repeat(4,minmax(0,1fr)) 5px repeat(6,minmax(0,1fr))':`repeat(${c},minmax(0,1fr))`;if(k==='cross')el.style.maxWidth='422px';
+  el.innerHTML=Array.from({length:n*c},(_,i)=>{const r=Math.floor(i/c),x=i%c;return k==='cross'&&x===4?'<b></b>':`<i class="${k==='enc'||k==='dec'&&x<=r||k==='cross'&&(x<4||x-5<=r)?'y':''}"></i>`}).join('');return{el,c}});
+let beat=0;function mask(){M.forEach(({el,c})=>[...el.children].forEach((d,i)=>d.classList.toggle('on',Math.floor(i/c)===beat%6)));beat++}
+mask();if(!still)setInterval(mask,900);
+
+/* ---------- temperature ---------- */
+const start=encode("Mei 's"),SL=run(CK,start).logits;
+function temp(){const t=$('temp').value/10;$('tl').textContent=`Temperature ${t.toFixed(1)}`;$('tb').innerHTML=top(softmax(SL,t),7).map(([w,p])=>bar(w,p)).join('')}
+function roll(){const t=$('temp').value/10;$('said').innerHTML=Array.from({length:5},()=>`<span>Mei’s ${NN.write(CK,start,9,NN.sample,t).join(' ').replace(/ 's/g,'’s').replace(' <end>','').replace(/ ([.?])/g,'$1')}</span>`).join('')}
+$('temp').oninput=temp;$('temp').onchange=roll;$('roll').onclick=roll;temp();roll();
+restart();
+}
+</script>
+</body>
+</html>

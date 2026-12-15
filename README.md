@@ -1,9 +1,16 @@
-# vLLM vs SGLang vs llama.cpp, animated
+# How LLMs work, animated
 
-An interactive page that races three LLM inference engines on the same GPU and explains why vLLM and SGLang are faster than llama.cpp when many people use it at once.
+Three interactive lessons. Live site: https://hanamichisakuragiking.github.io/vllm-vs-llamacpp/
 
-Live page: https://hanamichisakuragiking.github.io/vllm-vs-llamacpp/
+1. [Transformer](https://hanamichisakuragiking.github.io/vllm-vs-llamacpp/transformer.html): tokens, embeddings, attention, encoder and decoder, picking the next word.
+2. [Training](https://hanamichisakuragiking.github.io/vllm-vs-llamacpp/training.html): pretraining, fine-tuning, LoRA, post-training.
+3. [Engine race](https://hanamichisakuragiking.github.io/vllm-vs-llamacpp/): vLLM, SGLang and llama.cpp on the same GPU.
 
-It is one static file, `index.html`, with no build step. Open it in a browser to run it locally.
+Lessons 1 and 2 run a real GPT-style model (153,792 parameters) in the browser. `nn.js` is the whole model in plain JavaScript. `model*.js` hold the weights after each training stage. The training code is in `train/` (JAX, about 15 minutes on two CPU cores):
 
-The race uses output speeds measured on one H100 in [arXiv 2612.17856](https://arxiv.org/abs/2612.17856) (Qwen4-35B-A3B, vLLM and SGLang with FP8, llama.cpp with Q8_0 and 64 slots). All references are listed at the end of the page.
+```
+pip install jax optax
+cd train && python pre.py && python post.py && python export.py
+```
+
+There is no build step. The topics follow Sebastian Raschka's books; the text, model and animations are original. `gpt2-tokenizer.js` is a bundle of [gpt-tokenizer](https://github.com/niieani/gpt-tokenizer) (MIT license, included in `gpt2-tokenizer.LICENSE`).

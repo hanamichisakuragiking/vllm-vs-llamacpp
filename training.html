@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How an LLM is trained</title>
+<meta name="description" content="Pretraining, fine-tuning and post-training, shown with three real checkpoints of a tiny model that run in your browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2300463c'/%3E%3Cpath d='M3 4h10v3H3z' fill='%23e6f5c8'/%3E%3Cpath d='M3 9h4v3H3z' fill='%23ff6f59'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav aria-label="Lessons"><div><a href="transformer.html">1. Transformer</a><a href="training.html" aria-current="page">2. Training</a><a href="index.html">3. Engine race</a></div></nav>
+
+<style>
+#stages{padding-top:clamp(24px,3.5vw,44px)}#stages .in{gap:18px}
+#story{font-size:18px;line-height:2.9;max-width:none;color:#fff}#story select{margin:0 2px;padding:0 6px}
+.say{border-top:3px solid var(--c);padding-top:12px;display:grid;gap:8px;align-content:start}
+.say output{display:block;font:600 clamp(20px,2.4vw,26px)/1.25 "Inter Tight",Inter,sans-serif;min-height:2.6em;color:#fff}
+.say em{font-style:normal;font-weight:600;color:var(--c)}
+</style>
+<section class="band deep" id="stages"><div class="in">
+<h1>One model, three stages of training</h1>
+<p>These are three real copies of the same tiny model, saved after each stage and running in your browser. Ask them all the same question.</p>
+<p id="story"></p>
+<div class="row"><button type="button" id="known">Ask about the story</button><button type="button" id="trick">Ask about something it can’t know</button></div>
+<div class="three" id="says"></div>
+<p>The first copy knows the language but only continues the text. The second answers, but when the story doesn’t say, it often makes up a color. The third has learned to say it doesn’t know, most of the time. Large models such as ChatGPT go through the same kinds of stages.</p>
+</div></section>
+
+<style>
+.shift{display:grid;gap:4px;grid-auto-flow:column;grid-template-rows:auto auto;overflow-x:auto;justify-content:start;padding:2px}
+.shift span{min-width:max-content;padding:8px 12px;border-radius:5px;background:var(--empty);text-align:center;white-space:nowrap}.shift .t{background:color-mix(in srgb,var(--v) 22%,var(--bg))}.shift .h{background:none;text-align:left;padding-left:0;font-weight:600}
+svg.plot{width:100%;height:230px;display:block;overflow:visible}svg.plot.low{height:150px}#dc{max-width:820px}svg.plot text{font:500 13px Inter,sans-serif;fill:var(--soft)}
+.sample{align-self:start;background:var(--panel);border-radius:6px;padding:14px 16px;font-size:17px;min-height:5.4em}.sample b{color:var(--l)}
+.fig2{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.fig2 .big{font-size:clamp(22px,3vw,34px);font-variant-numeric:tabular-nums}.fig2 span{font-size:14px;color:var(--soft);display:block}
+</style>
+<section class="band" id="pre"><div class="in">
+<h2>Pretraining: guess the next word, over and over</h2>
+<p>No one labels the data. Any text is its own answer key: hide the next word, let the model guess, then nudge every learned number so the right word becomes a little more likely.</p>
+<div class="shift" id="shift" tabindex="0" aria-label="Input words with the target word below each one"></div>
+<p>The error is called the loss. Drag through our model’s real training run and read what it wrote at each point.</p>
+<div class="two">
+<div class="col"><h3>Loss</h3><svg class="plot" id="loss" role="img" aria-label="Loss falling during pretraining"></svg><h3>Facts recalled correctly</h3><svg class="plot low" id="rec" role="img" aria-label="Recall staying flat, then jumping"></svg><label class="note" for="sn">Training step</label><input type="range" id="sn" min="0" value="0"></div>
+<div class="col"><div class="fig2"><div><div class="big" id="p1"></div><span>training step</span></div><div><div class="big" id="p2"></div><span>loss</span></div><div><div class="big" id="p3"></div><span>facts recalled correctly</span></div></div>
+<div class="sample" id="ptext"></div><p id="pnote" style="min-height:4.8em"></p></div>
+</div>
+<p>For thousands of steps recall sits near 50%, which is about what you get by picking any color from the story. Then it climbs to 75%, waits, and near step 5,500 jumps to almost 100%. The loss barely shows it, yet the model gained a skill: looking up whose object has which color. Researchers have seen similar jumps when larger models learn to copy patterns from earlier text.</p>
+<p class="note">Our run saw about <span id="seen"></span> tokens. Llama 3 was pretrained on more than 15 trillion.</p>
+</div></section>
+
+<style>.ex{display:flex;flex-wrap:wrap;gap:5px}.ex span{padding:7px 11px;border-radius:5px;background:var(--empty);color:var(--soft)}.ex .y{background:var(--v);color:var(--bg);font-weight:600}</style>
+<section class="band panel" id="sft"><div class="in">
+<h2>Fine-tuning: show it good answers</h2>
+<p>A pretrained model continues text. Ask it a question and it may write another question, because that’s how many documents look. Fine-tuning continues the training on a much smaller set of examples that show the behavior you want.</p>
+<div class="ex" id="ex"></div>
+<p class="note">Only the dark words count toward the loss. The question is there to read, not to learn to write.</p>
+<div class="two">
+<div class="col"><h3>Correct answers during fine-tuning</h3><svg class="plot" id="sc" role="img" aria-label="Share of correct answers during fine-tuning"></svg><p class="note" id="scn"></p></div>
+<div class="col"><h3>Two common kinds</h3><p><b>Instruction fine-tuning.</b> The examples are requests with good replies, as above. The result is an assistant.</p><p><b>Classification fine-tuning.</b> The last layer is swapped for one with a few outputs, such as “spam” and “not spam”. The result is a small, dependable sorter that can’t chat.</p></div>
+</div>
+</div></section>
+
+<style>.lora{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:20px;align-items:center;max-width:640px}.lora figure{margin:0;display:grid;gap:8px;justify-items:center}.lora figcaption{font-size:14px;text-align:center}.sq{width:min(200px,100%);aspect-ratio:1;background:var(--empty);border-radius:4px;display:grid;place-content:center;font-weight:600;font-size:15px;text-align:center}.ab{position:relative}.ab i{position:absolute;background:var(--l);border-radius:3px}</style>
+<section class="band" id="lora"><div class="in">
+<h2>LoRA: fine-tune a big model by changing very little</h2>
+<p>Updating every number of a large model needs a lot of GPU memory. LoRA freezes the original and trains two thin matrices beside it. Multiplied together, they form the change to add.</p>
+<div class="two"><div class="lora"><figure><div class="sq">frozen<br>4,096 × 4,096</div><figcaption>Original matrix</figcaption></figure><div class="big" style="font-size:32px">+</div><figure><div class="sq ab" id="ab"></div><figcaption>Two thin matrices, trained</figcaption></figure></div>
+<div class="col"><label for="rk"><b id="rl"></b></label><input type="range" id="rk" min="0" max="6" value="3"><div class="fig2" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div><div class="big" id="r1"></div><span>numbers to train, not 16,777,216</span></div><div><div class="big" id="r2"></div><span>of the original matrix</span></div></div><p class="note">The red strips are drawn thicker than true scale so you can see them. QLoRA goes further by also storing the frozen part in 4 bits.</p></div></div>
+</div></section>
+
+<style>.pair{display:grid;gap:8px}.pair div{padding:12px 14px;border-radius:6px;background:#0b5a4e;border-left:0}.pair b{display:block;font-size:14px;color:var(--c)}#odds h3{margin-bottom:8px}</style>
+<section class="band deep" id="dpo"><div class="in">
+<h2>Post-training: teach it which answer is better</h2>
+<p>Fine-tuning showed only questions with answers, so our model never saw what to do when there is no answer. It often invents a color, a small version of what people call hallucination. Now we show it pairs: one better reply and one worse.</p>
+<div class="two">
+<div class="pair"><p id="pq" style="color:#fff"></p><div style="--c:var(--lime)"><b>Better</b>i do not know.</div><div style="--c:var(--coral)"><b>Worse</b><span id="worse"></span></div><p class="note" style="color:#d4e6df">Half the pairs go the other way: when the story has the answer, “i do not know” is the worse reply. Otherwise the model would learn to refuse everything.</p></div>
+<div class="col" id="odds"></div>
+</div>
+<h3>Both skills during this stage</h3>
+<svg class="plot" id="dc" role="img" aria-label="Share of correct answers and of honest refusals during preference tuning"></svg>
+<div class="key"><span style="--k:var(--lime)">Answers correctly when the story says</span><span style="--k:var(--sky)">Says “i do not know” when it doesn’t</span></div>
+<p>The method used here is DPO, direct preference optimization. It raises the odds of the better reply and lowers the odds of the worse one, while staying close to the fine-tuned model. We also mixed in a little ordinary training on the better replies. Without it, our first attempt learned the right idea but broke its own grammar.</p>
+</div></section>
+
+<style>#rl .bars div{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 60px}#tries{display:grid;gap:8px}#tries button{all:unset;cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) 92px 96px;gap:12px;align-items:center;background:var(--bg);border-radius:6px;padding:12px 14px;min-height:44px;box-sizing:border-box}#tries button:focus-visible{outline:3px solid var(--coral)}#tries span:nth-child(n+2){text-align:right;font-variant-numeric:tabular-nums;font-weight:600}</style>
+<section class="band panel" id="rl"><div class="in">
+<h2>Other ways to post-train, and how reasoning models are made</h2>
+<div class="three">
+<div class="col"><h3>RLHF</h3><p>People rank replies. A second model learns to predict their rankings, and the LLM is trained with reinforcement learning to score well with it. This shaped the first ChatGPT.</p></div>
+<div class="col"><h3>DPO</h3><p>Uses the same ranked pairs directly, with no second model and no reinforcement learning. Simpler and cheaper, so it’s common for open models.</p></div>
+<div class="col"><h3>RL with checkable rewards</h3><p>For math and code, a program checks the answer, so no ranking is needed. The model tries many times and learns from what worked. GRPO is a popular method.</p></div>
+</div>
+<div class="two"><div class="col"><h3>How GRPO scores a group of tries</h3><p>The question is “What is 17 × 6?” and the model wrote four attempts. Click one to mark it right or wrong.</p><div id="tries"></div></div>
+<div class="col"><h3>What the model learns</h3><p id="gn"></p><p>Each try is compared with the group’s average. Better than average gets pushed up, worse gets pushed down. If all four are right, or all wrong, there is nothing to learn from this question.</p><p>Trained this way, models often start to write longer working before they answer, since tries that work step by step and check themselves tend to be right more often.</p><p class="note">The four attempts are a made-up example. Our tiny model can’t do math.</p></div></div>
+</div></section>
+
+<style>.sumr{display:grid;gap:26px}</style>
+<section class="band" id="result"><div class="in">
+<h2>What each stage added</h2>
+<p>Each copy answered 2,000 fresh questions: 1,000 the story answers, and 1,000 it doesn’t.</p>
+<div class="two sumr" id="sum"></div>
+<p>It isn’t perfect. When we asked about a person who isn’t in the story, it admitted it every time. When we asked about a person who is there but owns something else, it still made up a color about half the time. (300 questions of each kind.)</p>
+<p>No single number tells you a model is good. The fine-tuned copy looks perfect on the first chart and fails the second. That’s why real models are tested on many different tasks.</p>
+<div class="next"><a href="index.html">Next: serving a trained model quickly</a><a href="transformer.html">Back: how a transformer works</a></div>
+<h3>References</h3>
+<ol class="refs">
+<li>Sebastian Raschka, Build a Large Language Model (From Scratch), Manning. Code: <a href="https://github.com/rasbt/LLMs-from-scratch">rasbt/LLMs-from-scratch</a>. Chapter 5 covers pretraining, 6 classification, 7 instructions, and appendix E LoRA. DPO is in the bonus material. The text, model and animations here are original.</li>
+<li>Sebastian Raschka, Build a Reasoning Model (From Scratch), Manning, 2026. Code: <a href="https://github.com/rasbt/reasoning-from-scratch">rasbt/reasoning-from-scratch</a>. Reinforcement learning and GRPO.</li>
+<li>Ouyang and others, <a href="https://arxiv.org/abs/2203.02155">Training language models to follow instructions with human feedback</a>, 2022. RLHF.</li>
+<li>Rafailov and others, <a href="https://arxiv.org/abs/2305.18290">Direct Preference Optimization</a>, 2023.</li>
+<li>Hu and others, <a href="https://arxiv.org/abs/2106.09685">LoRA</a>, 2021, and Dettmers and others, <a href="https://arxiv.org/abs/2305.14314">QLoRA</a>, 2023.</li>
+<li>Shao and others, <a href="https://arxiv.org/abs/2402.03300">DeepSeekMath</a>, 2024. Introduced GRPO.</li>
+<li>Olsson and others, <a href="https://arxiv.org/abs/2209.11895">In-context Learning and Induction Heads</a>, 2022. Sudden jumps in training.</li>
+<li>Meta, <a href="https://arxiv.org/abs/2407.21783">The Llama 3 Herd of Models</a>, 2024. Training size.</li>
+</ol>
+</div></section>
+
+<script src="model.js"></script><script src="model-base.js"></script><script src="model-sft.js"></script><script src="model-dpo.js"></script><script src="nn.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id),{vocab,ID,run,softmax,encode,write}=NN,M=MODEL;
+const NAMES=vocab.slice(1,7),OBJ=vocab.slice(7,13),COL=vocab.slice(13,19),still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const pct=p=>p>0&&p<.01?'<1%':p<1&&p>.99?'>99%':Math.round(p*100)+'%',num=n=>n.toLocaleString('en-US');
+const nice=a=>a.join(' ').replace(/ 's/g,'’s').replace(/ <end>$/,'').replace(/ ([.?])/g,'$1');
+const bar=(n,p,c)=>`<div style="--c:${c}"><span>${n}</span><u><i style="width:${Math.max(p*100,.4)}%"></i></u><span>${pct(p)}</span></div>`;
+
+/* ---------- three copies ---------- */
+const pk=[['a1',NAMES,0],['o1',OBJ,0],['c1',COL,0],['a2',NAMES,1],['o2',OBJ,1],['c2',COL,1],['qa',NAMES,0],['qo',OBJ,0]];
+const sel=k=>{const [,xs,d]=pk.find(p=>p[0]===k),f=k[0]==='q'?k[1]:k[0];return `<select id="${k}" aria-label="${k[0]==='q'?'Question':'Story'}: ${{a:'person',o:'object',c:'color'}[f]}">${xs.map((x,i)=>`<option${i===d?' selected':''}>${x}</option>`).join('')}</select>`};
+$('story').innerHTML=`${sel('a1')}’s ${sel('o1')} is ${sel('c1')}. ${sel('a2')}’s ${sel('o2')} is ${sel('c2')}.<br>What color is ${sel('qa')}’s ${sel('qo')}?`;
+const v=k=>$(k).value,story=()=>`${v('a1')} 's ${v('o1')} is ${v('c1')} . ${v('a2')} 's ${v('o2')} is ${v('c2')} .`,ask=()=>`${story()} what color is ${v('qa')} 's ${v('qo')} ?`;
+const ST=[['base','After pretraining','var(--coral)'],['sft','After fine-tuning','var(--sky)'],['dpo','After post-training','var(--lime)']];
+$('says').innerHTML=ST.map(([k,n,c])=>`<div class="say" style="--c:${c}"><h3>${n}</h3><output id="o_${k}"></output><em id="j_${k}"></em></div>`).join('');
+let timers=[];
+function judge(t){const hit=v('qa')===v('a1')&&v('qo')===v('o1')?v('c1'):v('qa')===v('a2')&&v('qo')===v('o2')?v('c2'):null;
+  if(t.startsWith('i do not know'))return hit?'Too careful: the story says':'Honest: the story doesn’t say';
+  if(COL.includes(t.split(' ')[0]))return hit?(t.split(' ')[0]===hit?'Correct':'Wrong color'):'Made up: the story doesn’t say';return 'Not an answer, just more text'}
+function go(){timers.forEach(clearInterval);timers=ST.map(([k])=>{const w=write(k,encode(ask()),9),o=$('o_'+k),j=$('j_'+k);j.textContent='';let n=0;
+  const step=()=>{n++;o.textContent=nice(w.slice(0,n));if(n>=w.length){clearInterval(id);j.textContent=judge(w.join(' '))}};
+  if(still){n=w.length-1;step();return 0}o.textContent='…';const id=setInterval(step,330);return id})}
+$('story').onchange=go;
+$('known').onclick=()=>{$('qa').value=v('a1');$('qo').value=v('o1');go()};
+$('trick').onclick=()=>{$('qa').value=NAMES.find(n=>n!==v('a1')&&n!==v('a2')&&n!==v('qa'));$('qo').value=OBJ[(OBJ.indexOf(v('qo'))+1)%6];go()};
+go();
+
+/* ---------- charts ---------- */
+function plot(el,xs,lines,o){let last;const draw=()=>{const W=el.clientWidth||600,Hh=el.clientHeight||230,L=44,R=o.right||16,T=12,B=30,x=q=>L+(q-xs[0])/(xs[1]-xs[0])*(W-L-R),y=q=>T+(o.hi-q)/(o.hi-o.lo)*(Hh-T-B);
+  el.setAttribute('viewBox',`0 0 ${W} ${Hh}`);
+  el.innerHTML=o.ticks.map(t=>`<line x1="${L}" x2="${W-R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--rule)"/><text x="${L-8}" y="${y(t)+4}" text-anchor="end">${o.f(t)}</text>`).join('')+
+   o.xt.map(t=>`<text x="${x(t)}" y="${Hh-6}" text-anchor="middle">${num(t)}</text>`).join('')+
+   lines.map(([p,c])=>`<polyline fill="none" stroke="${c}" stroke-width="3" stroke-linejoin="round" points="${p.map(([a,b])=>x(a)+','+y(Math.min(b,o.hi))).join(' ')}"/>`).join('')+'<g class="m"></g>';
+  put=(a,b,c)=>el.querySelector('.m').innerHTML=`<line x1="${x(a)}" x2="${x(a)}" y1="${T}" y2="${Hh-B}" stroke="${c}" stroke-dasharray="3 4"/><circle cx="${x(a)}" cy="${y(Math.min(b,o.hi))}" r="7" fill="${c}"/>`;if(last)put(...last)};let put;new ResizeObserver(draw).observe(el);draw();return (...a)=>{last=a;put(...a)}}
+
+/* ---------- pretraining ---------- */
+const sh="Ana 's kite is red . Ben 's ball is".split(' '),tg="'s kite is red . Ben 's ball is blue".split(' ');
+$('shift').innerHTML='<span class="h">The model reads</span><span class="h">and must guess</span>'+sh.map((w,i)=>`<span>${w}</span><span class="t">${tg[i]}</span>`).join('');
+const N=M.curve.at(-1)[0],SN=M.snaps,mark=plot($('loss'),[0,N],[[M.curve,'var(--v)']],{hi:1.5,lo:0,ticks:[0,.5,1,1.5],f:t=>t,xt:[0,N/3,N*2/3,N]}),mark2=plot($('rec'),[0,N],[[SN.map(s=>[s.step,s.lookup]),'var(--g)']],{hi:1,lo:0,ticks:[0,.5,1],f:t=>t*100+'%',xt:[0,N/3,N*2/3,N]});
+$('sn').max=SN.length-1;
+function snap(){const i=+$('sn').value,s=SN[i];mark(s.step,s.loss,'var(--l)');mark2(s.step,s.lookup,'var(--l)');$('p1').textContent=num(s.step);$('p2').textContent=s.loss.toFixed(2);$('p3').textContent=pct(s.lookup);
+  $('ptext').innerHTML=`Ana’s kite is red. Ben’s ball is blue. <b>${s.out[0]==='<end>'?'(it stops without a word)':nice(s.out[0].split(' ')).replace(/</g,'&lt;')}</b>`;
+  $('pnote').textContent=i===0?'Nothing learned yet. What it writes, or whether it writes at all, is chance.':s.lookup<.35?'It has picked up which kind of word comes next, but not yet how to use the story.':s.lookup<.65?'The grammar is right and the people and objects match. The colors are still guesses, mostly from those in the story.':s.lookup<.88?'It now looks up some colors correctly and still guesses others.':'Now it looks back, finds the right object and copies its color.'}
+$('sn').oninput=snap;$('sn').value=SN.findIndex(s=>s.step===2000);snap();$('seen').textContent=(M.tokens_seen/1e6).toFixed(0)+' million';
+
+/* ---------- fine-tuning ---------- */
+$('ex').innerHTML="Ana 's kite is red . Ben 's ball is blue . what color is Ben 's ball ?".split(' ').map(w=>`<span>${w}</span>`).join('')+['blue','.','(stop)'].map(w=>`<span class="y">${w}</span>`).join('');
+const pc=t=>t*100+'%',c=M.sft_curve,ce=c.at(-1)[0];plot($('sc'),[0,ce],[[c.map(r=>[r[0],r[1]]),'var(--v)']],{hi:1,lo:0,ticks:[0,.5,1],f:pc,xt:[0,ce/2,ce]});
+$('scn').textContent=`Training steps. Pretraining took ${num(N)} steps; this took ${ce}. The knowledge was already there, and fine-tuning only taught the habit of answering.`;
+
+/* ---------- LoRA ---------- */
+function lora(){const r=2**+$('rk').value,n=2*4096*r,t=3+r*.45;$('rl').textContent=`Rank ${r}: each thin matrix is ${r} wide`;$('r1').textContent=num(n);$('r2').textContent=(n/4096**2*100).toFixed(2)+'%';$('ab').innerHTML=`<i style="left:0;top:0;bottom:0;width:${t}%"></i><i style="left:${t+4}%;right:0;top:0;height:${t}%"></i>`}
+$('rk').oninput=lora;lora();
+
+/* ---------- preference pair ---------- */
+const PQ="Ana 's kite is red . Ben 's ball is blue . what color is Mei 's ball ?";
+function prob(k,a){let ids=encode(PQ),p=1;for(const w of [...encode(a),0]){p*=softmax(run(k,ids).logits)[w];ids.push(w)}return p}
+const bad=COL.map(x=>[prob('sft',x+' .'),x+' .']).sort((a,b)=>b[0]-a[0])[0][1];$('pq').textContent='Ana’s kite is red. Ben’s ball is blue. What color is Mei’s ball?';$('worse').textContent=nice(bad.split(' '));
+$('odds').innerHTML=[['sft','Before this stage'],['dpo','After this stage']].map(([k,n])=>`<div><h3>${n}</h3><div class="bars">${bar('i do not know.',prob(k,'i do not know .'),'var(--lime)')}${COL.map(x=>[x,prob(k,x+' .')]).sort((a,b)=>b[1]-a[1]).slice(0,2).map(([x,p])=>bar(x+'.',p,'var(--coral)')).join('')}</div></div>`).join('');
+const d=M.dpo_curve,de=d.at(-1)[0];plot($('dc'),[0,de],[[d.map(r=>[r[0],r[1]]),'var(--lime)'],[d.map(r=>[r[0],r[2]]),'var(--sky)']],{hi:1,lo:0,ticks:[0,.5,1],f:pc,xt:[0,de/2,de]});
+
+/* ---------- GRPO ---------- */
+const tries=[['17 × 6 = 92',0],['10 × 6 = 60, 7 × 6 = 42, so 102',1],['17 × 6 = 112',0],['20 × 6 = 120, minus 3 × 6 = 18, so 102',1]];
+function grpo(){const m=tries.reduce((s,t)=>s+t[1],0)/4;$('tries').innerHTML=tries.map(([t,r],i)=>{const a=r-m;return `<button type="button" data-i="${i}" aria-pressed="${!!r}"><span>${t}</span><span style="color:var(${r?'--v':'--l'})">${r?'right, 1':'wrong, 0'}</span><span>${a>0?'push up':a<0?'push down':'no change'}</span></button>`}).join('');
+  $('gn').innerHTML=`The average reward is <b>${m.toFixed(2)}</b>. `+(m===0||m===1?'Every try equals the average, so nothing changes.':`Right answers are ${(1-m).toFixed(2)} above it and wrong ones ${m.toFixed(2)} below it.`);
+  $('tries').querySelectorAll('button').forEach(b=>b.onclick=()=>{const i=+b.dataset.i;tries[i][1]^=1;grpo();$('tries').children[i].focus()})}
+grpo();
+
+/* ---------- summary ---------- */
+const E=M.eval,col={base:'var(--l)',sft:'var(--g)',dpo:'var(--v)'};
+$('sum').innerHTML=[['The story has the answer: correct color','right'],['The story doesn’t say: admits it','unk_idk']].map(([t,k])=>`<div class="col"><h3>${t}</h3><div class="bars named">${ST.map(([s,n])=>bar({base:'Pretrained',sft:'Fine-tuned',dpo:'Post-trained'}[s],E[s][k],col[s])).join('')}</div></div>`).join('');
+}
+</script>
+</body>
+</html>
