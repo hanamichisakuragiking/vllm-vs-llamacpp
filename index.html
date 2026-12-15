@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>vLLM vs llama.cpp race</title>
-<meta name="description" content="An animated race between vLLM and llama.cpp on the same GPU, showing why vLLM is faster when many people use it at once.">
+<title>vLLM, SGLang, llama.cpp race</title>
+<meta name="description" content="An animated race between vLLM, SGLang and llama.cpp on the same GPU, showing which is faster when many people use it at once, and why.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2300463c'/%3E%3Cpath d='M3 4h10v3H3z' fill='%23e6f5c8'/%3E%3Cpath d='M3 9h4v3H3z' fill='%23ff6f59'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#0c1513);--ink:light-dark(#10201c,#e9f0ec);--soft:light-dark(#4a5c57,#a5b7b1);--rule:light-dark(#d3dcd8,#2a3b36);
---panel:light-dark(#eff4ec,#14211e);--v:light-dark(#00463c,#cfe8a0);--l:light-dark(#d9442c,#ff7d68);--empty:light-dark(#dde5e0,#22322d);--deep:#00463c;--lime:#e6f5c8;--coral:#ff6f59}
+--panel:light-dark(#eff4ec,#14211e);--v:light-dark(#00463c,#cfe8a0);--l:light-dark(#d9442c,#ff7d68);--g:light-dark(#0b6a9c,#8fd3ff);--sky:#8fd3ff;--empty:light-dark(#dde5e0,#22322d);--deep:#00463c;--lime:#e6f5c8;--coral:#ff6f59}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3,.big{font-family:"Inter Tight",Inter,system-ui,sans-serif;font-weight:700;line-height:1.08;margin:0;text-wrap:balance;letter-spacing:-.015em}
@@ -21,6 +21,8 @@ p{margin:0;max-width:68ch}a{color:inherit;text-underline-offset:3px}
 .note{font-size:14px;color:var(--soft)}
 button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-radius:6px;cursor:pointer}
 :focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(12px,2.6vw,36px)}
+@media(max-width:860px){.three.fold{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:720px){.two.fold{grid-template-columns:minmax(0,1fr)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
@@ -41,12 +43,12 @@ button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-ra
 .gpu{height:22px;background:#00362e;border-radius:4px;position:relative;overflow:hidden}
 .gpu i{position:absolute;inset:0;transform-origin:left;transform:scaleX(0);background:var(--c)}
 .pt{font-size:14px;font-weight:500;margin:-4px 0 2px}
-.users{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:clamp(2px,.4vw,5px)}
-.users div{aspect-ratio:1/1.35;background:#0b5a4e;border-radius:3px;position:relative;overflow:hidden}
+.users{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:clamp(2px,.4vw,5px)}
+.users div{aspect-ratio:1/.82;background:#0b5a4e;border-radius:3px;position:relative;overflow:hidden}
 .users i{position:absolute;inset:0;background:var(--c);transform-origin:bottom;transform:scaleY(0)}
 .users .run{box-shadow:0 0 0 2px #fff}
 .users .done i{opacity:.55}
-.lane dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0;border-top:1px solid #3a7468;padding-top:10px}
+.lane dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:end;margin:0;border-top:1px solid #3a7468;padding-top:10px}
 .lane dt{font-size:13px;color:#d4e6df}.lane dd{margin:0;font:700 clamp(20px,2.8vw,32px)/1.1 "Inter Tight",Inter,sans-serif;font-variant-numeric:tabular-nums}
 #verdict{font-size:17px;font-weight:500;color:#fff;min-height:3.1em;max-width:none}
 #race .note{color:#b4cfc6}
@@ -55,7 +57,8 @@ button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-ra
 #how table{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}
 #how th,#how td{text-align:left;padding:7px 8px 7px 0;border-bottom:1px solid #3a7468}#how th{font-weight:500;font-size:14px;color:#d4e6df}
 @media(max-width:720px){#how{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:720px){.users{grid-template-columns:repeat(8,minmax(0,1fr))}.users div{aspect-ratio:1/.8}#race .two{gap:14px}.lane dl{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.lane dl div:last-child{grid-column:1/-1}}
+@media(max-width:1100px){.lane dl{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.lane dl div:last-child{grid-column:1/-1}}
+@media(max-width:600px){#race .three{gap:10px}.lane dl{grid-template-columns:minmax(0,1fr)}.lane header{flex-direction:column;gap:0}.lane h2{font-size:18px}.lane header span,.pt{font-size:13px}.users .run{box-shadow:0 0 0 1px #fff}}
 </style>
 <section class="band" id="race"><div class="in">
 <h1>Same GPU, same crowd: vLLM finishes first</h1>
@@ -65,17 +68,17 @@ button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-ra
 <label for="ns">llama.cpp slots (--parallel)<select id="ns"><option value="1">1</option><option value="4">4, its default</option><option value="16">16</option><option value="64" selected>64</option></select></label>
 <button id="play" type="button">Pause</button><button id="again" type="button" class="ghost">Start over</button>
 </div>
-<div class="two" id="lanes"></div>
+<div class="three" id="lanes"></div>
 <p id="verdict" role="status"></p>
-<p class="note">Slow motion, <span id="slow"></span> times slower than life. Speeds come from a <a href="https://arxiv.org/abs/2612.17856">2026 paper</a> that ran Qwen4-35B-A3B on one H100: vLLM with FP8 weights, llama.cpp with Q8_0 and 64 slots. The answers are short samples. Between the measured crowd sizes, and for fewer slots, the race estimates the speed from how many people are being served.</p>
+<p class="note">Slow motion, <span id="slow"></span> times slower than life. Speeds come from a <a href="https://arxiv.org/abs/2612.17856">2026 paper</a> that ran Qwen4-35B-A3B on one H100: vLLM and SGLang with FP8 weights, llama.cpp with Q8_0 and 64 slots. SGLang’s cache for shared text was turned off in that study. The answers are short samples. Between the measured crowd sizes, and for fewer slots, the race estimates the speed from how many people are being served.</p>
 <div id="how">
 <div><h3>How to read the rectangles</h3>
 <p><b>One rectangle is one person’s request.</b> Empty means waiting, a white outline means being served now, and full means the answer is finished.</p>
-<p><b>A slot is a place in llama.cpp’s batch.</b> With 4 slots, 4 people are outlined at a time. When one finishes, the slot goes to the next person in line.</p>
-<table style="margin-top:14px"><thead><tr><th scope="col">People served</th><th scope="col">vLLM</th><th scope="col">llama.cpp</th><th scope="col">vLLM lead</th></tr></thead><tbody id="speeds"></tbody></table>
+<p><b>A slot is a place in llama.cpp’s batch.</b> With 4 slots, 4 people are outlined at a time. When one finishes, the slot goes to the next person in line. vLLM and SGLang have no slots, only an upper limit on how many requests run at once.</p>
+<table style="margin-top:14px"><thead><tr><th scope="col">People served</th><th scope="col">vLLM</th><th scope="col">SGLang</th><th scope="col">llama.cpp</th></tr></thead><tbody id="speeds"></tbody></table>
 <p class="note">Measured total tokens per second.</p></div>
 <div><h3>Why some rectangles fill faster</h3>
-<p>Within one engine, everyone being served gets one token per round, so nobody is faster. The fill shows how much of that person’s own answer is done, and shorter answers fill sooner. Both engines get the same answers.</p>
+<p>Within one engine, everyone being served gets one token per round, so nobody is faster. The fill shows how much of that person’s own answer is done, and shorter answers fill sooner. All three engines get the same answers.</p>
 <table><thead><tr><th scope="col">Rectangle</th><th scope="col">Answer length</th><th scope="col">Filled after 20 tokens</th></tr></thead><tbody id="lens"></tbody></table></div>
 </div>
 </div></section>
@@ -96,7 +99,7 @@ button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-ra
 <div class="bar" aria-hidden="true"><i id="bw" style="background:var(--v)"></i><i id="bk" style="background:var(--l)"></i></div>
 <div class="key"><span style="--k:var(--v)">Reading the weights, once</span><span style="--k:var(--l)">Reading each person’s KV cache</span></div>
 <div class="fig"><div><output class="big" id="f1" for="bs"></output><span>for one pass</span></div><div><output class="big" id="f2" for="bs"></output><span>GPU time per token</span></div><div><output class="big" id="f3" for="bs"></output><span>tokens per second, at best</span></div></div>
-<p>Both engines batch this way, and this estimate is the ceiling for either one. They differ in two ways. llama-server opens a fixed number of slots, while vLLM keeps admitting people until its batch limit or the GPU’s memory is full. And as the race shows, vLLM gets much more out of a big batch even when the slots are equal.</p>
+<p>All three engines batch this way, and this estimate is the ceiling for any of them. They differ in two ways. llama-server opens a fixed number of slots, while vLLM and SGLang keep admitting people until they reach a limit or the GPU’s memory is full. And as the race shows, vLLM and SGLang get much more out of a big batch even when the slots are equal.</p>
 </div></section>
 
 <style>
@@ -112,11 +115,29 @@ button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-ra
 <p>Every conversation needs KV cache, and nobody knows in advance how long it will get. Both grids below have the same 128 blocks and the same requests arriving.</p>
 <div class="two fold">
 <div><h3>Fixed split: every slot reserves its maximum</h3><div class="mem" id="m0"></div><div class="stat"><span><b id="r0">0</b>requests running</span><span><b id="u0">0%</b>of memory in real use</span></div></div>
-<div><h3>vLLM’s paged blocks: take one when you need it</h3><div class="mem" id="m1"></div><div class="stat"><span><b id="r1">0</b>requests running</span><span><b id="u1">0%</b>of memory in real use</span></div></div>
+<div><h3>vLLM and SGLang, paged blocks: take one when you need it</h3><div class="mem" id="m1"></div><div class="stat"><span><b id="r1">0</b>requests running</span><span><b id="u1">0%</b>of memory in real use</span></div></div>
 </div>
 <div class="key"><span style="--k:var(--ink)">System prompt</span><span style="--k:var(--v)">Conversation tokens</span><span style="--k:repeating-linear-gradient(45deg,var(--empty) 0 3px,var(--l) 3px 5px)">Reserved but empty</span></div>
-<p>vLLM also stores a shared system prompt once and points everyone to it. If blocks run out, it pauses a request and recomputes it later.</p>
+<p>On the right, a shared system prompt is stored once and everyone points to it. The next animation shows how that works.</p>
 <p>The left side is llama.cpp when you set <code>--parallel</code> yourself without <code>--kv-unified</code>: the context size is divided by the slot count. With automatic slots, recent llama.cpp uses one shared pool, which removes much of this waste. The vLLM paper measured older serving systems putting only <a href="https://arxiv.org/abs/2309.06180">about 20 to 38% of KV memory</a> to real use.</p>
+</div></section>
+
+<style>
+.tree{display:grid;gap:4px}.tree>div{display:grid;gap:4px}
+.tree b{display:grid;place-content:center;text-align:center;min-height:52px;padding:4px;border-radius:4px;background:var(--empty);color:var(--soft);font-size:14px;font-weight:600;line-height:1.2;transition:background .3s}
+.tree .kept{background:color-mix(in srgb,var(--g) 30%,var(--bg));color:var(--ink)}
+.tree .hit{background:var(--g);color:var(--bg)}.tree .new{background:var(--l);color:var(--bg)}
+#radix .stat b{font-size:clamp(22px,3vw,32px)}#rq{font-weight:600;min-height:1.6em}
+</style>
+<section class="band" id="radix"><div class="in">
+<h2>SGLang’s specialty: avoid reading the same text twice</h2>
+<p>Many requests start with the same text: a system prompt, a document, an earlier chat. SGLang keeps finished work in a tree, called RadixAttention. A new request follows the tree as far as its text matches, then computes only what is new.</p>
+<p id="rq"></p>
+<div class="tree" id="tree" aria-hidden="true"></div>
+<div class="key"><span style="--k:var(--g)">Reused by this request</span><span style="--k:var(--l)">Computed now</span><span style="--k:color-mix(in srgb,var(--g) 30%,var(--bg))">Kept in memory</span></div>
+<div class="stat"><span><b id="x0">0</b>tokens computed so far</span><span style="text-align:right"><b id="x1">0</b>tokens without reuse</span></div>
+<p>vLLM reuses shared text too, by matching whole blocks. SGLang also chooses the order of waiting requests so that those sharing text run close together. The benefit depends on your traffic: large for agents, long chats and shared documents, and close to nothing when every prompt is different.</p>
+<p class="note">Example sizes: a 1,000-token system prompt, 3,000-token documents and 100-token questions.</p>
 </div></section>
 
 <style>
@@ -126,23 +147,27 @@ button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-ra
 .rig span{position:relative;background:var(--bg);padding:2px 6px;border-radius:4px}
 </style>
 <section class="band" id="gpus"><div class="in">
-<h2>With several GPUs, vLLM can put them all on the same token</h2>
+<h2>With several GPUs, vLLM and SGLang can put them all on the same token</h2>
 <div class="two fold">
 <div><h3>llama.cpp default: split by layer</h3><div class="rig" id="g0" style="--c:var(--l)"></div><p><b id="t0">0</b> tokens. For a single request, one GPU works while the others wait for their turn.</p></div>
-<div><h3>vLLM: --tensor-parallel-size 4</h3><div class="rig" id="g1" style="--c:var(--v)"></div><p><b id="t1">0</b> tokens. Every GPU computes a slice of each layer, then they exchange results.</p></div>
+<div><h3>vLLM and SGLang: split every layer</h3><div class="rig" id="g1" style="--c:var(--v)"></div><p><b id="t1">0</b> tokens. Every GPU computes a slice of each layer, then they exchange results.</p></div>
 </div>
-<p class="note">Illustrative timing for one request. With many requests in flight, split-by-layer keeps all the GPUs busy too. llama.cpp also has <code>--split-mode tensor</code>, which its <a href="https://github.com/ggml-org/llama.cpp/blob/master/docs/multi-gpu.md">own guide</a> still calls experimental.</p>
+<p class="note">The setting is <code>--tensor-parallel-size 4</code> in vLLM and <code>--tp-size 4</code> in SGLang. Illustrative timing for one request. With many requests in flight, split-by-layer keeps all the GPUs busy too. llama.cpp also has <code>--split-mode tensor</code>, which its <a href="https://github.com/ggml-org/llama.cpp/blob/master/docs/multi-gpu.md">own guide</a> still calls experimental.</p>
 </div></section>
 
 <style>
 #real{background:var(--deep);color:#fff}#real p{color:#d4e6df}
 .m{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}.m div{display:grid;grid-template-columns:84px minmax(0,1fr);gap:12px;align-items:center;font-size:15px}
 .m u{display:flex;align-items:center;gap:10px;text-decoration:none;font-weight:600}.m i{display:block;height:34px;border-radius:3px;background:var(--c);flex:none}
+#duel{display:grid;gap:14px}#duel div{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 20px;align-items:center;font-size:15px}#duel small{display:block;font-size:13px;color:#d4e6df}
+#duel u{display:block;position:relative;height:34px;text-decoration:none;background:#00362e;border-radius:3px}#duel i{position:absolute;inset:0 auto 0 0;background:var(--sky);border-radius:3px}#duel u::after{content:"";position:absolute;left:71.43%;top:-5px;bottom:-5px;width:2px;background:#fff}#duel em{position:absolute;left:10px;top:6px;font-style:normal;font-weight:700;color:#00241e}
+@media(max-width:600px){#duel div{grid-template-columns:minmax(0,1fr)}}
 #real .fig{border-color:#fff}#real .fig span{color:#d4e6df}
 </style>
 <section class="band" id="real"><div class="in">
-<h2>Measured: a tie for one person, 44 times apart for 64</h2>
-<p>Red Hat ran Llama 3.1 8B at 16-bit on one H200 with both engines. Bars show output tokens per second relative to llama.cpp.</p>
+<h2>Measured: llama.cpp trails in a crowd, and the other two trade places</h2>
+<h3>vLLM against llama.cpp</h3>
+<p style="margin-top:-12px">Red Hat ran Llama 3.1 8B at 16-bit on one H200. Bars show output tokens per second relative to llama.cpp.</p>
 <div class="two fold">
 <div class="m"><h3>1 person</h3><div>vLLM<u><i style="--c:var(--lime);width:2.3%;min-width:4px"></i>about the same</u></div><div>llama.cpp<u><i style="--c:var(--coral);width:2.3%;min-width:4px"></i>about the same</u></div></div>
 <div class="m"><h3>64 people</h3><div>vLLM<u><i style="--c:var(--lime);width:80%"></i>44×</u></div><div>llama.cpp<u><i style="--c:var(--coral);width:1.82%;min-width:4px"></i>1×</u></div></div>
@@ -150,7 +175,11 @@ button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-ra
 <div class="fig"><div><div class="big">35×</div><span>more requests finished per second with vLLM at 64 people</span></div><div><div class="big">3 min+</div><span>worst-case (P99) wait for the first token on llama.cpp at 64 people</span></div><div><div class="big">Above 4</div><span>people, llama.cpp’s gap between tokens was shorter, once a request got its turn</span></div></div>
 <p><b>Read the 44× with care.</b> The test used a 2025 llama.cpp build (b6100), and the article lists no <code>--parallel</code> setting. That build came before four slots became the default, so much of the gap is probably queueing.</p>
 <p><b>More slots shrink the gap but don’t close it.</b> With 32 slots for 32 people on an RTX 3090, vLLM made <a href="https://www.sitepoint.com/serving-a-local-llm-to-several-users-ollama-lm-studio-llama-cpp-and-vllm-benchmarked/">1,730 tokens per second against 679</a>, or 2.5×. With 64 slots for 64 people on an H100, it was <a href="https://arxiv.org/abs/2612.17856">3,049 against 517</a>, or 5.9×. Both tests used similar but not identical compression of the model on each side.</p>
-<p>The remaining gap likely comes from vLLM being built for servers: GPU-specific attention kernels, scheduling that overlaps with GPU work, and prefix caching. The race includes their combined effect, because it uses measured speeds. In the H100 test, the GPU never reached its power limit with llama.cpp, a sign that it had capacity to spare.</p>
+<p>The remaining gap likely comes from vLLM being built for servers, as SGLang is: GPU-specific attention kernels and scheduling that overlaps with GPU work. The race includes their combined effect, because it uses measured speeds. In the H100 test, the GPU never reached its power limit with llama.cpp, a sign that it had capacity to spare.</p>
+<h3 style="border-top:1px solid #3a7468;padding-top:28px;margin-top:8px">SGLang against vLLM</h3>
+<p style="margin-top:-12px">The white line is vLLM’s speed. A bar that passes it means SGLang was faster in that test. Modal’s tests compare requests per second with the first token arriving within one second; the others compare tokens per second.</p>
+<div id="duel"></div>
+<p>The result changes with the model, the text lengths and the settings. In the coding-agent test, SGLang ran at most 5 requests at once on its default settings, against 31 for vLLM. With its shared-text cache off, it rose to 0.84×. That test was run once per setting. Test both with your own traffic before choosing.</p>
 </div></section>
 
 <style>
@@ -160,23 +189,31 @@ button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-ra
 </style>
 <section class="band" id="pick"><div class="in">
 <h2>Which one to run</h2>
-<div class="two fold">
-<div><h3>vLLM, for a shared GPU server</h3><ul><li>Many people or agents calling one API</li><li>Data-center GPUs with room for the model and lots of KV cache</li><li>Long system prompts that everyone shares</li></ul></div>
+<div class="three fold">
+<div><h3>vLLM, for a shared GPU server</h3><ul><li>Many people or agents calling one API</li><li>Data-center GPUs with room for the model and lots of KV cache</li><li>A good first choice: it led the H100 test and runs on more kinds of hardware than SGLang</li></ul></div>
+<div><h3>SGLang, for traffic that repeats itself</h3><ul><li>Agents, long chats and questions about the same documents</li><li>The same kind of data-center GPUs as vLLM</li><li>Teams willing to tune its memory and request limits</li></ul></div>
 <div><h3>llama.cpp, for one person or modest hardware</h3><ul><li>Laptops, Macs, CPU-only machines, mixed GPUs</li><li>Models too big for the GPU, with some layers in system RAM</li><li>GGUF files and a small program with few dependencies</li></ul></div>
 </div>
-<div class="two fold">
+<div class="three fold">
 <div><button class="copy" type="button" data-c="c1">Copy</button><pre id="c1">vllm serve meta-llama/Llama-3.1-8B-Instruct \
   --max-num-seqs 256 \
   --gpu-memory-utilization 0.9</pre></div>
+<div><button class="copy" type="button" data-c="c3">Copy</button><pre id="c3">python -m sglang.launch_server \
+  --model-path meta-llama/Llama-3.1-8B-Instruct \
+  --max-running-requests 256 \
+  --mem-fraction-static 0.85</pre></div>
 <div><button class="copy" type="button" data-c="c2">Copy</button><pre id="c2">llama-server -m model-f16.gguf -ngl 99 \
   --parallel 64 --kv-unified \
   --ctx-size 262144</pre></div>
 </div>
-<p class="note">For a fair test on your own hardware, use the same precision on both sides and give llama.cpp as many slots as you have users. With the command above, 64 people share 262,144 tokens, about 4,096 each.</p>
+<p class="note">For a fair test on your own hardware, use the same precision for all three and give llama.cpp as many slots as you have users. With the llama.cpp command above, 64 people share 262,144 tokens, about 4,096 each.</p>
 <h3>References</h3>
 <ol class="note" style="margin:-12px 0 0;padding-left:22px;display:grid;gap:8px">
 <li><a href="https://arxiv.org/abs/2612.17856">Qwen4-35B-A3B on One H100: A Deployment-Centric Analysis of a Hybrid Linear/Sparse-Attention Mixture-of-Experts Model</a>, arXiv 2612.17856. Speeds used in the race: 1,024 tokens in, 256 out, speculative decoding off.</li>
 <li><a href="https://arxiv.org/abs/2309.06180">Efficient Memory Management for Large Language Model Serving with PagedAttention</a>, arXiv 2309.06180. The vLLM paper.</li>
+<li><a href="https://arxiv.org/abs/2312.07104">SGLang: Efficient Execution of Structured Language Model Programs</a>, arXiv 2312.07104. The SGLang paper, which introduced RadixAttention.</li>
+<li>Red Hat Developer, <a href="https://developers.redhat.com/articles/2026/10/14/vllm-vs-sglang-choosing-the-right-inference-engine-for-your-workload">vLLM vs. SGLang</a>, October 2026. Includes Modal’s Llama 3.1 8B results on one H100.</li>
+<li>ZenML, <a href="https://www.zenml.io/benchmarks/sglang-vs-vllm">Does the serving engine change what one GPU serves?</a> Coding-agent test, Qwen3.8-27B on one H100.</li>
 <li>SitePoint, <a href="https://www.sitepoint.com/serving-a-local-llm-to-several-users-ollama-lm-studio-llama-cpp-and-vllm-benchmarked/">Serving a Local LLM to Several Users</a>. RTX 3090 test.</li>
 <li>Red Hat Developer, <a href="https://developers.redhat.com/articles/2025/09/30/vllm-or-llamacpp-choosing-right-llm-inference-engine-your-use-case">September 2025 benchmark</a> and <a href="https://developers.redhat.com/articles/2026/06/15/llamacpp-vs-vllm-choosing-right-local-llm-inference-engine">June 2026 comparison</a>. H200 test.</li>
 <li>llama.cpp, <a href="https://github.com/ggml-org/llama.cpp/pull/16736">four-slot default and unified cache</a> and <a href="https://github.com/ggml-org/llama.cpp/blob/master/docs/multi-gpu.md">multi-GPU guide</a>.</li>
@@ -187,23 +224,23 @@ button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-ra
 <script>
 {
 const $=id=>document.getElementById(id),still=matchMedia('(prefers-reduced-motion:reduce)').matches;
-const T=[{1:222,4:669,16:1640,64:3049},{1:128,4:293,16:428,64:517}]; // measured output tokens/s by people served
+const T=[{1:222,4:669,16:1640,64:3049},{1:149,4:474,16:1119,64:1851},{1:128,4:293,16:428,64:517}]; // measured output tokens/s by people served
 function rate(i,b){const k=[1,4,16,64];b=Math.min(b,64);let n=0;while(n<2&&b>k[n+1])n++;
   const f=Math.log(b/k[n])/Math.log(k[n+1]/k[n]);return T[i][k[n]]*(T[i][k[n+1]]/T[i][k[n]])**f}
 const W=16/4.8,K=.131072/4.8;            // ms per pass for weights, ms per person for KV
 let SLOW=12;const sec=ms=>ms<1000?Math.round(ms)+' ms':(ms/1000).toFixed(1)+' s',fmt=n=>Math.round(n).toLocaleString('en-US');
 const visible=new Set();
 const seen=new IntersectionObserver(es=>es.forEach(e=>e.isIntersecting?visible.add(e.target.id):visible.delete(e.target.id)));
-['race','kv','gpus'].forEach(id=>seen.observe($(id)));
+['race','kv','radix','gpus'].forEach(id=>seen.observe($(id)));
 
 /* ---------- race ---------- */
-const names=[['vLLM','var(--lime)','admits everyone'],['llama.cpp','var(--coral)','']];
+const names=[['vLLM','var(--lime)','admits everyone'],['SGLang','var(--sky)'],['llama.cpp','var(--coral)']];
 $('lanes').innerHTML=names.map(([n,c],i)=>`<div class="lane" style="--c:${c}"><header><h2>${n}</h2><span id="cap${i}"></span></header>
 <div class="gpu"><i id="p${i}"></i></div><div class="pt" id="pt${i}"></div><div class="users" id="us${i}" aria-hidden="true"></div>
 <dl><div><dt>Tokens sent</dt><dd id="k${i}"></dd></div><div><dt>Still in line</dt><dd id="q${i}"></dd></div><div><dt>Tokens per second</dt><dd id="s${i}"></dd></div></dl></div>`).join('');
-const need=i=>26+(i*37+11)%31;           // answer length in tokens, the same for both engines
+const need=i=>26+(i*37+11)%31;           // answer length in tokens, the same for every engine
 $('lens').innerHTML=['1st','2nd','3rd','4th','5th'].map((n,i)=>`<tr><td>${n}</td><td>${need(i)} tokens</td><td>${Math.round(20/need(i)*100)}%</td></tr>`).join('');
-$('speeds').innerHTML=[1,4,16,64].map(k=>`<tr><td>${k}</td><td>${fmt(T[0][k])}</td><td>${fmt(T[1][k])}</td><td>${(T[0][k]/T[1][k]).toFixed(1)}×</td></tr>`).join('');
+$('speeds').innerHTML=[1,4,16,64].map(k=>`<tr><td>${k}</td><td>${fmt(T[0][k])}</td><td>${fmt(T[1][k])}</td><td>${fmt(T[2][k])}</td></tr>`).join('');
 let E,run=!still,N,S,ffLeft=0;
 function engine(cap,i){
   $('us'+i).innerHTML=Array.from({length:N},()=>'<div><i></i></div>').join('');
@@ -222,20 +259,23 @@ function paint(e,ff){const i=e.i;
   $('pt'+i).textContent=e.done?`Finished in ${sec(e.t)}`:`${sec(e.dur)} per token round`;
   e.el.forEach((d,u)=>{const g=e.got[u]/need(u);d.firstChild.style.transform=`scaleY(${g})`;d.className=g>=1?'done':e.act.includes(u)?'run':''});
   $('k'+i).textContent=fmt(e.sent);$('q'+i).textContent=N-e.next;$('s'+i).textContent=e.t&&e.sent?fmt(e.sent/e.t*1000):'0'}
-function verdict(ff){const [v,l]=E,ppl=n=>n+(n>1?' people':' person');let s;
-  if(v.done&&l.done)s=`vLLM finished everyone in ${sec(v.t)}. llama.cpp took ${sec(l.t)}, ${(l.t/v.t).toFixed(1)} times as long. `+
-    (N===1?'On this model vLLM led even with one person. Other tests found a tie there.':S<N?`It answered only ${ppl(S)} at a time, and the rest waited in line.`:`Both answered all ${N} at once, so slots aren’t the reason: vLLM’s rounds are quicker.`);
-  else if(v.done)s=`vLLM is done. llama.cpp has sent ${Math.round(l.sent/l.all*100)}% of its tokens. Fast-forwarding${ff>1.5?' ×'+Math.round(ff):''}.`;
-  else s=`To send one token to each person, vLLM takes ${sec(v.dur)} for ${ppl(v.act.length)} and llama.cpp takes ${sec(l.dur)} for ${ppl(l.act.length)}.`;
+function verdict(ff){const [v,g,l]=E,ppl=n=>n+(n>1?' people':' person');let s;
+  if(E.every(e=>e.done))s=`vLLM finished everyone in ${sec(v.t)}, SGLang in ${sec(g.t)} and llama.cpp in ${sec(l.t)}. `+
+    (N===1?'On this model vLLM led even with one person. Other tests found vLLM and llama.cpp level there.':S<N?`llama.cpp answered only ${ppl(S)} at a time, and the rest waited in line.`:`All three answered all ${N} at once, so slots aren’t the reason: llama.cpp’s rounds take longer.`);
+  else if(v.done&&g.done)s=`vLLM and SGLang are done. llama.cpp has sent ${Math.round(l.sent/l.all*100)}% of its tokens. Fast-forwarding${ff>1.5?' ×'+Math.round(ff):''}.`;
+  else if(v.done)s=`vLLM is done. SGLang has sent ${Math.round(g.sent/g.all*100)}% of its tokens and llama.cpp ${Math.round(l.sent/l.all*100)}%.`;
+  else s=`One round gives one token to each person being served. It takes vLLM ${sec(v.dur)}, SGLang ${g.done?'no time now that it is done':sec(g.dur)} and llama.cpp ${sec(l.dur)}${S<N?` for only ${ppl(l.act.length)}`:''}.`;
   if($('verdict').textContent!==s)$('verdict').textContent=s}
 function reset(){N=+$('nu').value;S=+$('ns').value;ffLeft=0;
-  E=[engine(1024,0),engine(S,1)];E.end=total(S,1);E[1].all=Array.from({length:N},(_,i)=>need(i)).reduce((a,b)=>a+b);const tv=total(1024,0);SLOW=14000/tv;$('slow').textContent='about '+Math.round(SLOW);
-  $('cap0').textContent='no fixed slots';$('cap1').textContent=S+(S>1?' slots':' slot');
+  E=[engine(1024,0),engine(1024,1),engine(S,2)];E.end=total(S,2);
+  const all=Array.from({length:N},(_,i)=>need(i)).reduce((a,b)=>a+b),tv=total(1024,0);E.forEach(e=>e.all=all);
+  SLOW=14000/tv;$('slow').textContent='about '+Math.round(SLOW);
+  $('cap0').textContent=$('cap1').textContent='no slots';$('cap2').textContent=S+(S>1?' slots':' slot');
   if(still)E.forEach(e=>go(e,tv*.5));
   E.forEach(e=>paint(e,1));verdict(1);label()}
 function label(){$('play').textContent=E.every(e=>e.done)?'Replay':run?'Pause':'Play'}
-function race(dt){if(!run)return;const [v,l]=E;if(v.done&&l.done)return;
-  let ff=1;if(v.done){if(!ffLeft)ffLeft=Math.max(1,(E.end-l.t)*SLOW/7000);ff=ffLeft}
+function race(dt){if(!run||E.every(e=>e.done))return;const [v,g,l]=E;
+  let ff=1;if(v.done&&g.done){if(!ffLeft)ffLeft=Math.max(1,(E.end-l.t)*SLOW/7000);ff=ffLeft}
   E.forEach(e=>go(e,dt/SLOW*ff));E.forEach(e=>paint(e,ff));verdict(ff);label()}
 $('nu').onchange=$('ns').onchange=()=>{run=true;reset()};
 $('again').onclick=()=>{run=true;reset()};
@@ -274,6 +314,27 @@ function kvPaint(){M.forEach((m,paged)=>{
     $('r'+paged).textContent=m.req.length;$('u'+paged).textContent=Math.round(used/128*100)+'%'})}
 for(let i=0;i<14;i++)kvStep();kvPaint();
 
+/* ---------- shared text tree ---------- */
+const order=[0,1,3,2,4,5];           // Q3 is about document B, Q4 goes back to A
+$('tree').innerHTML=`<div><b id="n0">System prompt</b></div><div style="grid-template-columns:1fr 1fr"><b id="nA">Document A</b><b id="nB">Document B</b></div>
+<div style="grid-template-columns:repeat(6,minmax(0,1fr))">${[0,1,2,3,4,5].map(i=>`<b id="q_${i}">Q${order.indexOf(i)+1}</b>`).join('')}</div>`;
+let step=0;
+function treeStep(){const n=step%8;step++;
+  if(n>5)return;                       // hold the finished tree for two beats
+  if(!n){document.querySelectorAll('#tree b').forEach(b=>b.className='')}
+  let sum=0;
+  for(let k=0;k<=n;k++){const q=order[k],path=[['n0',1000],[q<3?'nA':'nB',3000],['q_'+q,100]];let re=0,co=0;
+    if(k===n)document.querySelectorAll('#tree b').forEach(b=>b.className=b.className?'kept':'');
+    path.forEach(([id,t])=>{const first=!order.slice(0,k).some(o=>id==='n0'||id===(o<3?'nA':'nB'));
+      first?co+=t:re+=t;if(k===n)$(id).className=first?'new':'hit'});
+    sum+=co;if(k===n)$('rq').textContent=`Request ${n+1} asks about document ${q<3?'A':'B'}: reuses ${fmt(re)} tokens, computes ${fmt(co)}.`}
+  $('x0').textContent=fmt(sum);$('x1').textContent=fmt(4100*(n+1))}
+for(let i=0;i<4;i++)treeStep();
+
+/* ---------- SGLang against vLLM ---------- */
+$('duel').innerHTML=[['Writing long answers',1.22,'Llama 3.1 8B, 128 tokens in, 1,024 out, one H100 (Modal)'],['Long in, long out',1.02,'Llama 3.1 8B, 2,048 in, 2,048 out, one H100 (Modal)'],['Long prompts, short answers',.99,'Llama 3.1 8B, 1,024 in, 128 out, one H100 (Modal)'],['64 people at once',.61,'Qwen4-35B-A3B, 1,024 in, 256 out, one H100 (the race above)'],['Recorded coding agents',.53,'Qwen3.8-27B, default settings, one H100 (ZenML)']]
+  .map(([a,x,b])=>`<div><span><b>${a}</b><small>${b}</small></span><u><i style="width:${x/1.4*100}%"></i><em>${x.toFixed(2)}×</em></u></div>`).join('');
+
 /* ---------- several GPUs ---------- */
 [0,1].forEach(i=>$('g'+i).innerHTML=[1,2,3,4].map(n=>`<div><i></i><span>GPU ${n}</span></div>`).join(''));
 const bars=[0,1].map(i=>[...$('g'+i).querySelectorAll('i')]);
@@ -284,12 +345,13 @@ function rig(ms){const a=ms/2800,b=ms/950,p=a%1*4,q=b%1;
 
 
 /* ---------- clock ---------- */
-let last=0,kvT=0,rigT=1700;
+let last=0,kvT=0,trT=0,rigT=1700;
 rig(rigT);
 reset();
 function tick(now){const dt=Math.min(60,now-last);last=now;
   if(visible.has('race'))race(dt);
   if(!still){if(visible.has('kv')&&(kvT+=dt)>650){kvT=0;kvStep();kvPaint()}
+    if(visible.has('radix')&&(trT+=dt)>2200){trT=0;treeStep()}
     if(visible.has('gpus'))rig(rigT=(rigT+dt)%84000)}
   requestAnimationFrame(tick)}
 requestAnimationFrame(t=>{last=t;tick(t)});
