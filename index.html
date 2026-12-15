@@ -58,22 +58,24 @@ button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-ra
 @media(max-width:720px){.users{grid-template-columns:repeat(8,minmax(0,1fr))}.users div{aspect-ratio:1/.8}#race .two{gap:14px}.lane dl{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.lane dl div:last-child{grid-column:1/-1}}
 </style>
 <section class="band" id="race"><div class="in">
-<h1>vLLM is faster because it serves the whole crowd in one pass</h1>
-<p>Same model, same GPU. Each tile is a person waiting for an answer, and it fills as their tokens arrive. White outlines are the people being served right now.</p>
+<h1>Same GPU, same crowd: vLLM finishes first</h1>
+<p>This race runs at speeds measured on a real GPU. Each rectangle is a person waiting for an answer, and it fills as their tokens arrive. White outlines are the people being served right now.</p>
 <div class="ctl">
 <label for="nu">People asking at once<select id="nu"><option>1</option><option>4</option><option>16</option><option selected>64</option></select></label>
-<label for="ns">llama.cpp slots (--parallel)<select id="ns"><option value="1">1</option><option value="4" selected>4, today’s default</option><option value="16">16</option><option value="64">64</option></select></label>
+<label for="ns">llama.cpp slots (--parallel)<select id="ns"><option value="1">1</option><option value="4">4, its default</option><option value="16">16</option><option value="64" selected>64</option></select></label>
 <button id="play" type="button">Pause</button><button id="again" type="button" class="ghost">Start over</button>
 </div>
 <div class="two" id="lanes"></div>
 <p id="verdict" role="status"></p>
-<p class="note">Slow motion, about 90 times slower than life. Timing is a best-case estimate from memory speed (Llama 3.1 8B at 16-bit, one H200), not a benchmark. Measured results are further down.</p>
+<p class="note">Slow motion, <span id="slow"></span> times slower than life. Speeds come from a <a href="https://arxiv.org/abs/2612.17856">2026 paper</a> that ran Qwen4-35B-A3B on one H100: vLLM with FP8 weights, llama.cpp with Q8_0 and 64 slots. The answers are short samples. Between the measured crowd sizes, and for fewer slots, the race estimates the speed from how many people are being served.</p>
 <div id="how">
 <div><h3>How to read the rectangles</h3>
 <p><b>One rectangle is one person’s request.</b> Empty means waiting, a white outline means being served now, and full means the answer is finished.</p>
-<p><b>A slot is a place in llama.cpp’s batch.</b> With 4 slots, 4 people are outlined at a time. When one finishes, the slot goes to the next person in line.</p></div>
+<p><b>A slot is a place in llama.cpp’s batch.</b> With 4 slots, 4 people are outlined at a time. When one finishes, the slot goes to the next person in line.</p>
+<table style="margin-top:14px"><thead><tr><th scope="col">People served</th><th scope="col">vLLM</th><th scope="col">llama.cpp</th><th scope="col">vLLM lead</th></tr></thead><tbody id="speeds"></tbody></table>
+<p class="note">Measured total tokens per second.</p></div>
 <div><h3>Why some rectangles fill faster</h3>
-<p>Everyone being served gets one token per pass, so nobody is faster. The fill shows how much of that person’s own answer is done, and shorter answers fill sooner. Both engines get the same answers.</p>
+<p>Within one engine, everyone being served gets one token per round, so nobody is faster. The fill shows how much of that person’s own answer is done, and shorter answers fill sooner. Both engines get the same answers.</p>
 <table><thead><tr><th scope="col">Rectangle</th><th scope="col">Answer length</th><th scope="col">Filled after 20 tokens</th></tr></thead><tbody id="lens"></tbody></table></div>
 </div>
 </div></section>
@@ -89,12 +91,12 @@ button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-ra
 </style>
 <section class="band" id="batch"><div class="in">
 <h2>Reading the model is the slow part, so share the read</h2>
-<p>To make one token, the GPU must read every weight in the model: about 16 GB here, which takes about 3.3 ms. If 64 people share that read, it still takes 3.3 ms. Each extra person adds only their own small conversation memory, the KV cache.</p>
+<p>Take Llama 3.1 8B at 16-bit on one H200. To make one token, the GPU must read every weight in the model: about 16 GB, which takes about 3.3 ms. If 64 people share that read, it still takes 3.3 ms. Each extra person adds only their own small conversation memory, the KV cache.</p>
 <div><label for="bs"><b id="bl">64 people in the pass</b></label><input id="bs" type="range" min="0" max="8" value="6" step="1"></div>
 <div class="bar" aria-hidden="true"><i id="bw" style="background:var(--v)"></i><i id="bk" style="background:var(--l)"></i></div>
 <div class="key"><span style="--k:var(--v)">Reading the weights, once</span><span style="--k:var(--l)">Reading each person’s KV cache</span></div>
 <div class="fig"><div><output class="big" id="f1" for="bs"></output><span>for one pass</span></div><div><output class="big" id="f2" for="bs"></output><span>GPU time per token</span></div><div><output class="big" id="f3" for="bs"></output><span>tokens per second, at best</span></div></div>
-<p>llama.cpp batches too. The difference is how many people get into the batch: llama-server opens a fixed number of slots, while vLLM keeps admitting people until its batch limit or the GPU’s memory is full.</p>
+<p>Both engines batch this way, and this estimate is the ceiling for either one. They differ in two ways. llama-server opens a fixed number of slots, while vLLM keeps admitting people until its batch limit or the GPU’s memory is full. And as the race shows, vLLM gets much more out of a big batch even when the slots are equal.</p>
 </div></section>
 
 <style>
@@ -148,7 +150,7 @@ button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-ra
 <div class="fig"><div><div class="big">35×</div><span>more requests finished per second with vLLM at 64 people</span></div><div><div class="big">3 min+</div><span>worst-case (P99) wait for the first token on llama.cpp at 64 people</span></div><div><div class="big">Above 4</div><span>people, llama.cpp’s gap between tokens was shorter, once a request got its turn</span></div></div>
 <p><b>Read the 44× with care.</b> The test used a 2025 llama.cpp build (b6100), and the article lists no <code>--parallel</code> setting. That build came before four slots became the default, so much of the gap is probably queueing.</p>
 <p><b>More slots shrink the gap but don’t close it.</b> With 32 slots for 32 people on an RTX 3090, vLLM made <a href="https://www.sitepoint.com/serving-a-local-llm-to-several-users-ollama-lm-studio-llama-cpp-and-vllm-benchmarked/">1,730 tokens per second against 679</a>, or 2.5×. With 64 slots for 64 people on an H100, it was <a href="https://arxiv.org/abs/2612.17856">3,049 against 517</a>, or 5.9×. Both tests used similar but not identical compression of the model on each side.</p>
-<p>The remaining gap likely comes from vLLM being built for servers: GPU-specific attention kernels, scheduling that overlaps with GPU work, and prefix caching. The race doesn’t model those.</p>
+<p>The remaining gap likely comes from vLLM being built for servers: GPU-specific attention kernels, scheduling that overlaps with GPU work, and prefix caching. The race includes their combined effect, because it uses measured speeds. In the H100 test, the GPU never reached its power limit with llama.cpp, a sign that it had capacity to spare.</p>
 </div></section>
 
 <style>
@@ -171,14 +173,25 @@ button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-ra
   --ctx-size 262144</pre></div>
 </div>
 <p class="note">For a fair test on your own hardware, use the same precision on both sides and give llama.cpp as many slots as you have users. With the command above, 64 people share 262,144 tokens, about 4,096 each.</p>
-<p class="note">Sources: Red Hat Developer, <a href="https://developers.redhat.com/articles/2025/09/30/vllm-or-llamacpp-choosing-right-llm-inference-engine-your-use-case">September 2025 benchmark</a> and <a href="https://developers.redhat.com/articles/2026/06/15/llamacpp-vs-vllm-choosing-right-local-llm-inference-engine">June 2026 comparison</a>; <a href="https://arxiv.org/abs/2309.06180">PagedAttention paper</a>; llama.cpp <a href="https://github.com/ggml-org/llama.cpp/pull/16736">four-slot default and unified cache</a>. Estimate: 16 GB of weights and 131 MB of KV cache per person (1,000 tokens), read at the H200’s 4.8 TB/s. It leaves out prompt processing and compute time.</p>
+<h3>References</h3>
+<ol class="note" style="margin:-12px 0 0;padding-left:22px;display:grid;gap:8px">
+<li><a href="https://arxiv.org/abs/2612.17856">Qwen4-35B-A3B on One H100: A Deployment-Centric Analysis of a Hybrid Linear/Sparse-Attention Mixture-of-Experts Model</a>, arXiv 2612.17856. Speeds used in the race: 1,024 tokens in, 256 out, speculative decoding off.</li>
+<li><a href="https://arxiv.org/abs/2309.06180">Efficient Memory Management for Large Language Model Serving with PagedAttention</a>, arXiv 2309.06180. The vLLM paper.</li>
+<li>SitePoint, <a href="https://www.sitepoint.com/serving-a-local-llm-to-several-users-ollama-lm-studio-llama-cpp-and-vllm-benchmarked/">Serving a Local LLM to Several Users</a>. RTX 3090 test.</li>
+<li>Red Hat Developer, <a href="https://developers.redhat.com/articles/2025/09/30/vllm-or-llamacpp-choosing-right-llm-inference-engine-your-use-case">September 2025 benchmark</a> and <a href="https://developers.redhat.com/articles/2026/06/15/llamacpp-vs-vllm-choosing-right-local-llm-inference-engine">June 2026 comparison</a>. H200 test.</li>
+<li>llama.cpp, <a href="https://github.com/ggml-org/llama.cpp/pull/16736">four-slot default and unified cache</a> and <a href="https://github.com/ggml-org/llama.cpp/blob/master/docs/multi-gpu.md">multi-GPU guide</a>.</li>
+</ol>
+<p class="note">The shared-read estimate uses 16 GB of weights and 131 MB of KV cache per person (1,000 tokens), read at the H200’s 4.8 TB/s. It leaves out prompt processing and compute time.</p>
 </div></section>
 
 <script>
 {
 const $=id=>document.getElementById(id),still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const T=[{1:222,4:669,16:1640,64:3049},{1:128,4:293,16:428,64:517}]; // measured output tokens/s by people served
+function rate(i,b){const k=[1,4,16,64];b=Math.min(b,64);let n=0;while(n<2&&b>k[n+1])n++;
+  const f=Math.log(b/k[n])/Math.log(k[n+1]/k[n]);return T[i][k[n]]*(T[i][k[n+1]]/T[i][k[n]])**f}
 const W=16/4.8,K=.131072/4.8;            // ms per pass for weights, ms per person for KV
-const SLOW=90,fmt=n=>Math.round(n).toLocaleString('en-US');
+let SLOW=12;const sec=ms=>ms<1000?Math.round(ms)+' ms':(ms/1000).toFixed(1)+' s',fmt=n=>Math.round(n).toLocaleString('en-US');
 const visible=new Set();
 const seen=new IntersectionObserver(es=>es.forEach(e=>e.isIntersecting?visible.add(e.target.id):visible.delete(e.target.id)));
 ['race','kv','gpus'].forEach(id=>seen.observe($(id)));
@@ -190,43 +203,42 @@ $('lanes').innerHTML=names.map(([n,c],i)=>`<div class="lane" style="--c:${c}"><h
 <dl><div><dt>Tokens sent</dt><dd id="k${i}"></dd></div><div><dt>Still in line</dt><dd id="q${i}"></dd></div><div><dt>Tokens per second</dt><dd id="s${i}"></dd></div></dl></div>`).join('');
 const need=i=>26+(i*37+11)%31;           // answer length in tokens, the same for both engines
 $('lens').innerHTML=['1st','2nd','3rd','4th','5th'].map((n,i)=>`<tr><td>${n}</td><td>${need(i)} tokens</td><td>${Math.round(20/need(i)*100)}%</td></tr>`).join('');
+$('speeds').innerHTML=[1,4,16,64].map(k=>`<tr><td>${k}</td><td>${fmt(T[0][k])}</td><td>${fmt(T[1][k])}</td><td>${(T[0][k]/T[1][k]).toFixed(1)}×</td></tr>`).join('');
 let E,run=!still,N,S,ffLeft=0;
 function engine(cap,i){
   $('us'+i).innerHTML=Array.from({length:N},()=>'<div><i></i></div>').join('');
   const e={i,cap,got:Array(N).fill(0),act:[],next:0,sent:0,t:0,into:0,done:false,el:[...$('us'+i).children]};
   admit(e);return e}
-function admit(e){while(e.act.length<e.cap&&e.next<N)e.act.push(e.next++);e.dur=W+K*e.act.length;if(!e.act.length)e.done=true}
+function admit(e){while(e.act.length<e.cap&&e.next<N)e.act.push(e.next++);e.dur=e.act.length?e.act.length/rate(e.i,e.act.length)*1000:1;if(!e.act.length)e.done=true}
 function go(e,ms){
   while(ms>0&&!e.done){const left=e.dur-e.into;
     if(ms<left){e.into+=ms;e.t+=ms;return}
     ms-=left;e.t+=left;e.into=0;
     e.act.forEach(u=>{e.got[u]++;e.sent++});
     e.act=e.act.filter(u=>e.got[u]<need(u));admit(e)}}
-function total(cap){const e={cap,got:Array(N).fill(0),act:[],next:0,sent:0,t:0,into:0};admit(e);go(e,1e9);return e.t}
+function total(cap,i){const e={i,cap,got:Array(N).fill(0),act:[],next:0,sent:0,t:0,into:0};admit(e);go(e,1e9);return e.t}
 function paint(e,ff){const i=e.i;
-  $('p'+i).style.transform=`scaleX(${e.done?0:ff>4?1:e.into/e.dur})`;
-  $('pt'+i).textContent=e.done?`Finished in ${fmt(e.t)} ms`:`Reading 16 GB for ${e.act.length} ${e.act.length>1?'people':'person'}`;
+  $('p'+i).style.transform=`scaleX(${e.done?0:e.dur*SLOW/ff<180?1:e.into/e.dur})`;
+  $('pt'+i).textContent=e.done?`Finished in ${sec(e.t)}`:`${sec(e.dur)} per token round`;
   e.el.forEach((d,u)=>{const g=e.got[u]/need(u);d.firstChild.style.transform=`scaleY(${g})`;d.className=g>=1?'done':e.act.includes(u)?'run':''});
   $('k'+i).textContent=fmt(e.sent);$('q'+i).textContent=N-e.next;$('s'+i).textContent=e.t&&e.sent?fmt(e.sent/e.t*1000):'0'}
-function verdict(ff){const [v,l]=E;let s;
-  if(v.done&&l.done){const r=l.t/v.t;
-    s=r<1.05?(N===1?'A tie. With one person there is nothing to batch, so both engines wait on the same memory read.':'A tie in this simple estimate, but not in real tests. With slots matched to users, vLLM still measured about 2.5 to 6 times faster. See the measured results below.')
-     :`vLLM finished everyone in ${fmt(v.t)} ms. llama.cpp took ${fmt(l.t)} ms, ${r.toFixed(1)} times as long, because only ${Math.min(S,N)} ${Math.min(S,N)>1?'people':'person'} could share each read.`}
-  else if(v.done)s=`vLLM is done. ${N-l.next} people are still in line for llama.cpp. Fast-forwarding${ff>1.5?' ×'+Math.round(ff):''}.`;
-  else if(N<=S)s='Both engines fit everyone into the batch, so they move together.';
-  else s=`Each pass, vLLM sends a token to ${v.act.length} people and llama.cpp to ${l.act.length}. Their passes take ${v.dur.toFixed(1)} and ${l.dur.toFixed(1)} ms.`;
+function verdict(ff){const [v,l]=E,ppl=n=>n+(n>1?' people':' person');let s;
+  if(v.done&&l.done)s=`vLLM finished everyone in ${sec(v.t)}. llama.cpp took ${sec(l.t)}, ${(l.t/v.t).toFixed(1)} times as long. `+
+    (N===1?'On this model vLLM led even with one person. Other tests found a tie there.':S<N?`It answered only ${ppl(S)} at a time, and the rest waited in line.`:`Both answered all ${N} at once, so slots aren’t the reason: vLLM’s rounds are quicker.`);
+  else if(v.done)s=`vLLM is done. llama.cpp has sent ${Math.round(l.sent/l.all*100)}% of its tokens. Fast-forwarding${ff>1.5?' ×'+Math.round(ff):''}.`;
+  else s=`To send one token to each person, vLLM takes ${sec(v.dur)} for ${ppl(v.act.length)} and llama.cpp takes ${sec(l.dur)} for ${ppl(l.act.length)}.`;
   if($('verdict').textContent!==s)$('verdict').textContent=s}
 function reset(){N=+$('nu').value;S=+$('ns').value;ffLeft=0;
-  E=[engine(1024,0),engine(S,1)];E.end=total(S);
+  E=[engine(1024,0),engine(S,1)];E.end=total(S,1);E[1].all=Array.from({length:N},(_,i)=>need(i)).reduce((a,b)=>a+b);const tv=total(1024,0);SLOW=14000/tv;$('slow').textContent='about '+Math.round(SLOW);
   $('cap0').textContent='no fixed slots';$('cap1').textContent=S+(S>1?' slots':' slot');
-  if(still)E.forEach(e=>go(e,E.end>400?110:60));
+  if(still)E.forEach(e=>go(e,tv*.5));
   E.forEach(e=>paint(e,1));verdict(1);label()}
 function label(){$('play').textContent=E.every(e=>e.done)?'Replay':run?'Pause':'Play'}
 function race(dt){if(!run)return;const [v,l]=E;if(v.done&&l.done)return;
   let ff=1;if(v.done){if(!ffLeft)ffLeft=Math.max(1,(E.end-l.t)*SLOW/7000);ff=ffLeft}
   E.forEach(e=>go(e,dt/SLOW*ff));E.forEach(e=>paint(e,ff));verdict(ff);label()}
 $('nu').onchange=$('ns').onchange=()=>{run=true;reset()};
-$('again').onclick=()=>{run=true;reset();if(still){E=[engine(1024,0),engine(S,1)];E.end=total(S);label()}};
+$('again').onclick=()=>{run=true;reset()};
 $('play').onclick=()=>{if(E.every(e=>e.done))$('again').onclick();else run=!run;label()};
 
 /* ---------- shared read ---------- */
