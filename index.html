@@ -50,6 +50,11 @@ button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-ra
 .lane dt{font-size:13px;color:#d4e6df}.lane dd{margin:0;font:700 clamp(20px,2.8vw,32px)/1.1 "Inter Tight",Inter,sans-serif;font-variant-numeric:tabular-nums}
 #verdict{font-size:17px;font-weight:500;color:#fff;min-height:3.1em;max-width:none}
 #race .note{color:#b4cfc6}
+#how{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px clamp(20px,4vw,56px);border-top:1px solid #3a7468;padding-top:20px}
+#how h3{margin-bottom:8px}#how p+p{margin-top:10px}#how b{color:#fff}
+#how table{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}
+#how th,#how td{text-align:left;padding:7px 8px 7px 0;border-bottom:1px solid #3a7468}#how th{font-weight:500;font-size:14px;color:#d4e6df}
+@media(max-width:720px){#how{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:720px){.users{grid-template-columns:repeat(8,minmax(0,1fr))}.users div{aspect-ratio:1/.8}#race .two{gap:14px}.lane dl{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.lane dl div:last-child{grid-column:1/-1}}
 </style>
 <section class="band" id="race"><div class="in">
@@ -63,6 +68,14 @@ button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-ra
 <div class="two" id="lanes"></div>
 <p id="verdict" role="status"></p>
 <p class="note">Slow motion, about 90 times slower than life. Timing is a best-case estimate from memory speed (Llama 3.1 8B at 16-bit, one H200), not a benchmark. Measured results are further down.</p>
+<div id="how">
+<div><h3>How to read the rectangles</h3>
+<p><b>One rectangle is one person’s request.</b> Empty means waiting, a white outline means being served now, and full means the answer is finished.</p>
+<p><b>A slot is a place in llama.cpp’s batch.</b> With 4 slots, 4 people are outlined at a time. When one finishes, the slot goes to the next person in line.</p></div>
+<div><h3>Why some rectangles fill faster</h3>
+<p>Everyone being served gets one token per pass, so nobody is faster. The fill shows how much of that person’s own answer is done, and shorter answers fill sooner. Both engines get the same answers.</p>
+<table><thead><tr><th scope="col">Rectangle</th><th scope="col">Answer length</th><th scope="col">Filled after 20 tokens</th></tr></thead><tbody id="lens"></tbody></table></div>
+</div>
 </div></section>
 
 <style>
@@ -133,8 +146,9 @@ button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;border-ra
 <div class="m"><h3>64 people</h3><div>vLLM<u><i style="--c:var(--lime);width:80%"></i>44×</u></div><div>llama.cpp<u><i style="--c:var(--coral);width:1.82%;min-width:4px"></i>1×</u></div></div>
 </div>
 <div class="fig"><div><div class="big">35×</div><span>more requests finished per second with vLLM at 64 people</span></div><div><div class="big">3 min+</div><span>worst-case (P99) wait for the first token on llama.cpp at 64 people</span></div><div><div class="big">Above 4</div><span>people, llama.cpp’s gap between tokens was shorter, once a request got its turn</span></div></div>
-<p><b>Read the 44× with care.</b> The test used a 2025 llama.cpp build (b6100), and the article lists no <code>--parallel</code> setting. That build came before four slots became the default, so much of the gap is probably queueing. Try 1 slot, then 64, in the race above to see how much that one setting matters.</p>
-<p>The rest comes from vLLM being built for servers: GPU-specific attention kernels, scheduling that overlaps with GPU work, and prefix caching. The race doesn’t model those.</p>
+<p><b>Read the 44× with care.</b> The test used a 2025 llama.cpp build (b6100), and the article lists no <code>--parallel</code> setting. That build came before four slots became the default, so much of the gap is probably queueing.</p>
+<p><b>More slots shrink the gap but don’t close it.</b> With 32 slots for 32 people on an RTX 3090, vLLM made <a href="https://www.sitepoint.com/serving-a-local-llm-to-several-users-ollama-lm-studio-llama-cpp-and-vllm-benchmarked/">1,730 tokens per second against 679</a>, or 2.5×. With 64 slots for 64 people on an H100, it was <a href="https://arxiv.org/abs/2612.17856">3,049 against 517</a>, or 5.9×. Both tests used similar but not identical compression of the model on each side.</p>
+<p>The remaining gap likely comes from vLLM being built for servers: GPU-specific attention kernels, scheduling that overlaps with GPU work, and prefix caching. The race doesn’t model those.</p>
 </div></section>
 
 <style>
@@ -175,6 +189,7 @@ $('lanes').innerHTML=names.map(([n,c],i)=>`<div class="lane" style="--c:${c}"><h
 <div class="gpu"><i id="p${i}"></i></div><div class="pt" id="pt${i}"></div><div class="users" id="us${i}" aria-hidden="true"></div>
 <dl><div><dt>Tokens sent</dt><dd id="k${i}"></dd></div><div><dt>Still in line</dt><dd id="q${i}"></dd></div><div><dt>Tokens per second</dt><dd id="s${i}"></dd></div></dl></div>`).join('');
 const need=i=>26+(i*37+11)%31;           // answer length in tokens, the same for both engines
+$('lens').innerHTML=['1st','2nd','3rd','4th','5th'].map((n,i)=>`<tr><td>${n}</td><td>${need(i)} tokens</td><td>${Math.round(20/need(i)*100)}%</td></tr>`).join('');
 let E,run=!still,N,S,ffLeft=0;
 function engine(cap,i){
   $('us'+i).innerHTML=Array.from({length:N},()=>'<div><i></i></div>').join('');
@@ -195,7 +210,7 @@ function paint(e,ff){const i=e.i;
   $('k'+i).textContent=fmt(e.sent);$('q'+i).textContent=N-e.next;$('s'+i).textContent=e.t&&e.sent?fmt(e.sent/e.t*1000):'0'}
 function verdict(ff){const [v,l]=E;let s;
   if(v.done&&l.done){const r=l.t/v.t;
-    s=r<1.05?(N===1?'A tie. With one person there is nothing to batch, so both engines wait on the same memory read.':'A tie in this estimate. With enough slots, llama.cpp shares each read just as widely. Real vLLM still tends to lead, for the reasons further down.')
+    s=r<1.05?(N===1?'A tie. With one person there is nothing to batch, so both engines wait on the same memory read.':'A tie in this simple estimate, but not in real tests. With slots matched to users, vLLM still measured about 2.5 to 6 times faster. See the measured results below.')
      :`vLLM finished everyone in ${fmt(v.t)} ms. llama.cpp took ${fmt(l.t)} ms, ${r.toFixed(1)} times as long, because only ${Math.min(S,N)} ${Math.min(S,N)>1?'people':'person'} could share each read.`}
   else if(v.done)s=`vLLM is done. ${N-l.next} people are still in line for llama.cpp. Fast-forwarding${ff>1.5?' ×'+Math.round(ff):''}.`;
   else if(N<=S)s='Both engines fit everyone into the batch, so they move together.';
