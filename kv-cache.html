@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How the KV cache works</title>
+<meta name="description" content="A tiny real model writes the same text with and without a KV cache, with every token of work counted. Includes a GPU memory calculator.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2300463c'/%3E%3Cpath d='M3 4h10v3H3z' fill='%23e6f5c8'/%3E%3Cpath d='M3 9h4v3H3z' fill='%23ff6f59'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav aria-label="Lessons"><div><a href="transformer.html">1. Transformer</a><a href="training.html">2. Training</a><a href="index.html">3. Engine race</a><a href="kv-cache.html" aria-current="page">4. KV cache</a></div></nav>
+
+<style>
+#race{padding-top:clamp(24px,3.5vw,44px)}#race .in{gap:18px}
+.lane{display:grid;gap:12px;align-content:start;border-top:3px solid var(--c);padding-top:12px}
+.lane .t{display:flex;flex-wrap:wrap;gap:4px;min-height:104px;align-content:start}
+.t span{padding:5px 8px;border-radius:4px;font-size:15px;line-height:1.3;font-weight:500;background:#0b5a4e;color:#fff}
+.t .saved{background:none;box-shadow:inset 0 0 0 1.5px var(--c)}.t .work{background:var(--coral);color:#00241e}
+.lane dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0}.lane dt{font-size:14px;color:#d4e6df}.lane dd{margin:0;font:700 clamp(22px,3.2vw,36px)/1.1 "Inter Tight",Inter,sans-serif;font-variant-numeric:tabular-nums}
+.key .o::before{background:none;box-shadow:inset 0 0 0 1.5px var(--lime)}
+#cols{display:flex;align-items:end;gap:3px;height:130px;border-bottom:1px solid #5d8d82}#cols div{flex:1;display:flex;gap:1px;align-items:end;height:100%}#cols i{flex:1;background:var(--c);border-radius:2px 2px 0 0}
+#verdict{font-size:17px;font-weight:500;color:#fff;min-height:3.1em;max-width:none}
+@media(max-width:760px){.lane .t{min-height:0}}
+</style>
+<section class="band deep" id="race"><div class="in">
+<h1>Never work out the same word twice</h1>
+<p>The same tiny model writes the same text twice. First it rereads everything before each new word. Then it keeps what it already worked out, which is called the KV cache. Every number here is counted from the real model.</p>
+<div class="row"><button type="button" id="play">Pause</button><button type="button" id="step" class="ghost">One word</button><button type="button" id="again" class="ghost">Start over</button></div>
+<div class="two" id="lanes"></div>
+<div class="key"><span style="--k:var(--coral)">Being worked out now</span><span class="o">Saved, only looked up</span></div>
+<p id="verdict" role="status"></p>
+<div class="col"><h3>Tokens worked out for each new word</h3><div id="cols" aria-hidden="true"></div><div class="key"><span style="--k:var(--coral)">Without the cache</span><span style="--k:var(--lime)">With the cache</span></div></div>
+</div></section>
+
+<style>
+#heat{display:grid;gap:2px;font-size:13px}#heat i{aspect-ratio:1;border-radius:1px;min-height:9px}#heat span{text-align:right;padding-right:6px;line-height:1;align-self:center;white-space:nowrap}#heat .new{font-weight:700;color:var(--l)}#heat .h{text-align:center;font-weight:600;padding-bottom:6px;font-size:14px}
+.defs{display:grid;gap:10px}.defs b{color:var(--l)}
+</style>
+<section class="band" id="saved"><div class="in">
+<h2>What is saved: two short lists per word, in every block</h2>
+<div class="two"><div class="col">
+<p>In the attention step, each word makes a key and a value. The <b>key</b> is what it offers, so later words can find it. The <b>value</b> is what it hands over once found. Every later word needs both, so they go into the cache.</p>
+<p>The word’s <b>query</b>, what it was looking for, is used once and thrown away.</p>
+<p>This works because a word can only look back, never ahead. Adding a word at the end can’t change the keys and values of the words before it.</p>
+<p id="same" style="font-weight:600;min-height:3.2em"></p>
+<div class="row"><label for="hd">Block and head<select id="hd"></select></label><button type="button" id="more">Add the next word</button></div>
+</div>
+<div class="col"><div id="heat" aria-label="Saved keys and values, one row per word"></div><p class="note">One row per word, for one of 12 heads: 16 key numbers and 16 value numbers. Blue is positive, red is negative. The newest row is the only one being worked out.</p></div></div>
+</div></section>
+
+<style>
+.time{display:flex;height:60px;border-radius:5px;overflow:hidden;background:var(--empty);font-size:14px;font-weight:600}.time i{font-style:normal;display:grid;place-content:center;overflow:hidden;white-space:nowrap;transition:width .25s}
+.fig3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;border-top:2px solid var(--ink);padding-top:14px}.fig3 .big{font-size:clamp(22px,3.6vw,40px);font-variant-numeric:tabular-nums}.fig3 span{font-size:14px;color:var(--soft);display:block}
+</style>
+<section class="band panel" id="phases"><div class="in">
+<h2>First it reads, then it writes</h2>
+<p>An engine answers in two phases. <b>Prefill</b> reads the whole prompt in one go and fills the cache. <b>Decode</b> then writes one token at a time, adding one row to the cache each time. Prefill is the wait before the first word. If the start of the prompt is already cached from an earlier request, that part is skipped.</p>
+<div class="two"><div><label for="pl"><b id="pll"></b></label><input type="range" id="pl" min="1" max="32" value="16"></div><div><label for="pr"><b id="prl"></b></label><input type="range" id="pr" min="0" max="95" step="5" value="0"></div></div>
+<div class="time" aria-hidden="true"><i id="tp" style="background:var(--l);color:var(--bg)">Prefill</i><i id="td" style="background:var(--v);color:var(--bg)">Decode</i></div>
+<div class="fig3"><div><div class="big" id="w1"></div><span>wait for the first word</span></div><div><div class="big" id="w2"></div><span>writing 300 tokens</span></div><div><div class="big" id="w3"></div><span>total</span></div></div>
+<p class="note">Example speeds for one request, not a measurement: reading 5,000 tokens per second, writing 50 per second.</p>
+</div></section>
+
+<style>
+.req{display:grid;gap:8px}.req>div{display:flex;flex-wrap:wrap;gap:4px}.req span{padding:6px 9px;border-radius:4px;background:var(--empty);font-size:15px}.req .hit{background:var(--g);color:var(--bg)}.req .miss{background:var(--l);color:var(--bg)}.req b{width:100%;font-size:14px;color:var(--soft);font-weight:500}
+#order button[aria-pressed=true]{background:var(--v);color:var(--bg);border-color:var(--v)}
+</style>
+<section class="band" id="order"><div class="in">
+<h2>Reuse works only from the start, so put the shared text first</h2>
+<p>Two people ask questions through the same assistant. The second request can reuse the first one’s cache up to the first word that differs. After that, nothing matches, even if the words are the same.</p>
+<div class="row"><button type="button" class="ghost" id="good" aria-pressed="true">Instructions first</button><button type="button" class="ghost" id="bad" aria-pressed="false">Name and time first</button></div>
+<div class="req" id="reqs"></div>
+<div class="key"><span style="--k:var(--g)">Reused from the cache</span><span style="--k:var(--l)">Worked out again</span></div>
+<p id="reuse" style="font-weight:600"></p>
+<p>Why not reuse matching words further along? Because a word’s key and value depend on everything before it. “Answer briefly” after a different beginning gives different numbers.</p>
+</div></section>
+
+<style>
+.calc{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.calc label{display:grid;gap:4px;font-size:14px;color:#d4e6df}.calc select{width:100%}
+.mem{display:flex;height:64px;border-radius:5px;overflow:hidden;background:#00362e}.mem i{transition:width .25s}
+#calc .fig3{border-color:#fff}#calc .fig3 span{color:#d4e6df}#warn{color:#fff;font-weight:600;min-height:1.6em;max-width:none}
+@media(max-width:760px){.calc{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<section class="band deep" id="calc"><div class="in">
+<h2>The price is memory: how many chats fit on your GPUs?</h2>
+<p>Every token of every open chat stays in GPU memory. Long chats, not the model itself, are often what fills a GPU.</p>
+<div class="calc">
+<label for="cm">Model<select id="cm"></select></label>
+<label for="cw">Model precision<select id="cw"><option value="2">16-bit</option><option value="1">8-bit (FP8)</option><option value="0.5">4-bit</option></select></label>
+<label for="cg">GPU<select id="cg"><option value="24">RTX 4090, 24 GB</option><option value="80">H100, 80 GB</option><option value="141">H200, 141 GB</option><option value="288" selected>B300, 288 GB</option></select></label>
+<label for="cn">Number of GPUs<select id="cn"><option>1</option><option>2</option><option>4</option><option>8</option></select></label>
+</div>
+<div class="two"><div><label for="cl"><b id="cll"></b></label><input type="range" id="cl" min="0" max="7" value="3"></div><div class="row" style="align-items:center"><label for="ck">Cache precision<select id="ck"><option value="2">16-bit</option><option value="1">8-bit</option></select></label></div></div>
+<div class="mem" aria-hidden="true"><i id="mw" style="background:var(--sky)"></i><i id="mk" style="background:var(--lime)"></i></div>
+<div class="key"><span style="--k:var(--sky)">Model weights</span><span style="--k:var(--lime)">KV cache</span><span style="--k:#00362e">Kept free, 10%</span></div>
+<div class="fig3"><div><div class="big" id="k1"></div><span>full chats at the same time</span></div><div><div class="big" id="k2"></div><span>for each chat</span></div><div><div class="big" id="k3"></div><span>for each token</span></div></div>
+<p id="warn" role="status"></p>
+<p>The formula: 2 (a key and a value) × blocks × key/value heads × numbers per head × bytes per number. Many newer models let several query heads share one key/value head, which shrinks the cache. Llama 3.1 8B has 32 query heads but only 8 key/value heads.</p>
+<p class="note">A safe estimate, as if every chat were full. Real chats are mostly shorter, so more fit, and speed may become the limit first. Some newer models store the cache in other ways and need much less.</p>
+</div></section>
+
+<style>.eng{display:grid;gap:10px;align-content:start;border-top:3px solid var(--c);padding-top:14px}.eng dl{margin:0;display:grid;gap:10px}.eng dt{font-size:14px;color:var(--soft);margin-bottom:-8px}.eng dd{margin:0}</style>
+<section class="band" id="engines"><div class="in">
+<h2>Three engines, three ways to manage the same cache</h2>
+<div class="three">
+<div class="eng" style="--c:var(--v)"><h3>vLLM: fit in as many people as possible</h3><dl><dt>Storing</dt><dd>Small blocks, handed out as a chat grows.</dd><dt>Reusing shared text</dt><dd>Each full block gets a label made from its tokens and everything before it. Matching labels are reused.</dd><dt>When the GPU is full</dt><dd>Drops the blocks unused for longest. If it still runs out, it pauses a request and works it out again later.</dd><dt>Using normal RAM</dt><dd>Optional. GPU memory only by default.</dd></dl></div>
+<div class="eng" style="--c:var(--g)"><h3>SGLang: reuse as much as possible</h3><dl><dt>Storing</dt><dd>Small blocks too.</dd><dt>Reusing shared text</dt><dd>Finished prompts and answers stay in a tree. Waiting requests that share text with it can go first.</dd><dt>When the GPU is full</dt><dd>Drops the branches unused for longest.</dd><dt>Using normal RAM</dt><dd>Optional, with HiCache, which can also use disks.</dd></dl></div>
+<div class="eng" style="--c:var(--l)"><h3>llama.cpp: keep it simple for a few people</h3><dl><dt>Storing</dt><dd>One pool shared by all slots when the slot count is automatic. Otherwise split per slot, unless you add <code>--kv-unified</code>.</dd><dt>Reusing shared text</dt><dd>On by default. Continues from the matching start of an earlier prompt.</dd><dt>When the pool is full</dt><dd>Clears idle slots first.</dd><dt>Using normal RAM</dt><dd>Built in, up to 8 GB by default. Idle chats move there.</dd></dl></div>
+</div>
+</div></section>
+
+<style>.tips{margin:0;padding-left:22px;display:grid;gap:12px;max-width:72ch}</style>
+<section class="band panel" id="tips"><div class="in">
+<h2>If you run a shared server</h2>
+<ol class="tips">
+<li><b>Limit the chat length.</b> In vLLM, set <code>--max-model-len</code>. A few very long chats can push everyone else out.</li>
+<li><b>Keep the system prompt identical,</b> and put names, dates and times after it.</li>
+<li><b>Watch the cache, not only the GPU load.</b> vLLM reports how full its cache is and how often it has to pause requests. If it’s always full, shorten chats or add GPUs.</li>
+<li><b>Separate groups that shouldn’t learn about each other.</b> With a shared cache, a fast reply can hint that someone already sent the same text. vLLM’s <code>cache_salt</code> limits reuse to requests with the same salt.</li>
+</ol>
+<div class="next"><a href="index.html">See the engines race</a><a href="transformer.html">Back to how a transformer works</a></div>
+<h3>References</h3>
+<ol class="refs">
+<li>Kwon and others, <a href="https://arxiv.org/abs/2309.06180">Efficient Memory Management for Large Language Model Serving with PagedAttention</a>, 2023. The vLLM paper.</li>
+<li>Zheng and others, <a href="https://arxiv.org/abs/2312.07104">SGLang: Efficient Execution of Structured Language Model Programs</a>, 2023. RadixAttention.</li>
+<li>vLLM documentation, <a href="https://docs.vllm.ai/en/latest/design/prefix_caching/">Automatic Prefix Caching</a>. Block labels and <code>cache_salt</code>.</li>
+<li>LMSYS, <a href="https://lmsys.org/blog/2025-09-10-sglang-hicache">SGLang HiCache</a>, 2025. Using RAM and disks.</li>
+<li>llama.cpp, <a href="https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md">server options</a>.</li>
+<li>Ainslie and others, <a href="https://arxiv.org/abs/2305.13245">GQA</a>, 2023. Sharing key/value heads.</li>
+<li>Model sizes: <a href="https://arxiv.org/abs/2407.21783">The Llama 3 Herd of Models</a> and the <a href="https://huggingface.co/Qwen/Qwen3-235B-A22B/raw/main/config.json">Qwen3-235B-A22B settings</a>.</li>
+</ol>
+</div></section>
+
+<script src="model.js"></script><script src="model-base.js"></script><script src="nn.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id),{vocab,encode,newCache,extend,cfg}=NN,CK='base',num=n=>n.toLocaleString('en-US');
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches,word=w=>w?vocab[w]:'(stop)',am=x=>x.indexOf(Math.max(...x));
+const START=encode("Ana 's kite is red . Ben 's ball is blue . Mei 's hat is pink .");
+
+/* ---------- the same text, with and without the cache ---------- */
+$('lanes').innerHTML=[['Without the cache','var(--coral)'],['With the KV cache','var(--lime)']].map(([n,c],i)=>`<div class="lane" style="--c:${c}"><h3>${n}</h3><div class="t" id="t${i}"></div><dl><div><dt>Tokens worked out</dt><dd id="n${i}"></dd></div><div><dt>Multiplications</dt><dd id="m${i}"></dd></div></dl></div>`).join('');
+let ids,cache,out,tok,ops,hist,done,run=!still,timer;
+const big=n=>n<1e6?num(n):(n/1e6).toFixed(1)+' million';
+// Left: a new, empty cache for every word, so everything is worked out again. Right: one cache that is kept.
+function full(){const c=newCache();let l;ids.forEach(w=>l=extend(CK,c,w));tok[0]+=ids.length;ops[0]+=c.ops;return l}
+function kept(list){let l;const b=cache.ops;list.forEach(w=>l=extend(CK,cache,w));tok[1]+=list.length;ops[1]+=cache.ops-b;return l}
+function reset(){ids=[...START];cache=newCache();tok=[0,0];ops=[0,0];hist=[];done=false;think(START);show()}
+function think(list){const a=full(),b=kept(list);hist.push([ids.length,list.length]);out=[am(a),am(b)]}
+function next(){if(done)return;const fresh=out[1];if(!fresh||ids.length>=cfg.ctx){done=true;show();return}ids.push(fresh);think([fresh]);if(!out[1])done=true;show()}
+function show(){const last=hist[hist.length-1][1];
+  $('t0').innerHTML=ids.map(w=>`<span class="${done?'':'work'}">${word(w)}</span>`).join('');
+  $('t1').innerHTML=ids.map((w,i)=>`<span class="${!done&&i>=ids.length-last?'work':'saved'}">${word(w)}</span>`).join('');
+  [0,1].forEach(i=>{$('n'+i).textContent=num(tok[i]);$('m'+i).textContent=big(ops[i])});
+  $('cols').innerHTML=Array.from({length:22},(_,i)=>{const x=hist[i]||[0,0];return `<div><i style="--c:var(--coral);height:${x[0]/41*100}%"></i><i style="--c:var(--lime);height:${x[1]/41*100}%"></i></div>`}).join('');
+  $('verdict').textContent=done?`Same words, word for word. Without the cache: ${num(tok[0])} tokens of work. With it: ${tok[1]}. That is ${Math.round(tok[0]/tok[1])} times less, and the gap keeps growing as the text gets longer.`
+   :hist.length===1?'Both must read the story once. Watch what happens at the next word.':`Next word: without the cache, the model works through all ${ids.length} words again. With it, the model works out 1 and looks up the other ${ids.length-1}.`;
+  $('step').disabled=done;$('play').textContent=done?'Replay':run?'Pause':'Play'}
+let on=true;new IntersectionObserver(e=>on=e[0].isIntersecting).observe($('race'));
+timer=setInterval(()=>{if(run&&on&&!done)next()},900);
+$('play').onclick=()=>{if(done){run=true;reset()}else{run=!run;show()}};$('step').onclick=()=>{run=false;next()};$('again').onclick=()=>{reset()};
+reset();if(still)for(let i=0;i<6;i++)next();
+
+/* ---------- what is saved ---------- */
+let shown=9;
+$('hd').innerHTML=Array.from({length:12},(_,i)=>`<option value="${i}"${i===9?' selected':''}>Block ${Math.floor(i/4)+1}, head ${i%4+1}</option>`).join('');
+function build(n){const c=newCache();START.slice(0,n).forEach(w=>extend(CK,c,w));return c}
+function heat(){const i=+$('hd').value,l=Math.floor(i/4),a=i%4*16,c=build(shown),p=build(shown-1);
+  let mx=0,diff=0;for(let t=0;t<shown;t++)for(const z of [c.k[l][t],c.v[l][t]])for(let j=a;j<a+16;j++)mx=Math.max(mx,Math.abs(z[j]));
+  for(let b=0;b<3;b++)for(let t=0;t<shown-1;t++)for(let j=0;j<64;j++)diff=Math.max(diff,Math.abs(c.k[b][t][j]-p.k[b][t][j]),Math.abs(c.v[b][t][j]-p.v[b][t][j]));
+  const cell=x=>`<i style="background:color-mix(in srgb,var(${x>0?'--g':'--l'}) ${Math.round(Math.sqrt(Math.abs(x)/mx)*100)}%,var(--bg))"></i>`;
+  $('heat').style.gridTemplateColumns='44px repeat(16,minmax(0,1fr)) 8px repeat(16,minmax(0,1fr))';
+  $('heat').innerHTML='<span></span><span class="h" style="grid-column:2/18">Key</span><span></span><span class="h" style="grid-column:19/35">Value</span>'+START.slice(0,shown).map((w,t)=>`<span class="${t===shown-1?'new':''}">${word(w)}</span>${[...c.k[l][t].slice(a,a+16)].map(cell).join('')}<b></b>${[...c.v[l][t].slice(a,a+16)].map(cell).join('')}`).join('');
+  $('same').textContent=`Newest word: “${word(START[shown-1])}”. Largest change it caused in the saved rows, across all 12 heads: ${diff===0?'0':diff.toPrecision(2)}.`;
+  $('more').textContent=shown>=START.length?'Back to the beginning':'Add the next word'}
+$('more').onclick=()=>{shown=shown>=START.length?3:shown+1;heat()};$('hd').onchange=heat;heat();
+
+/* ---------- prefill and decode ---------- */
+const sec=s=>s<10?s.toFixed(1)+' s':Math.round(s)+' s';
+function phases(){const p=$('pl').value*1000,r=+$('pr').value,a=p*(1-r/100)/5000,b=300/50;$('pll').textContent=`Prompt: ${num(p)} tokens`;$('prl').textContent=r?`Already cached: first ${r}%`:'Already cached: nothing';
+  $('w1').textContent=sec(a);$('w2').textContent=sec(b);$('w3').textContent=sec(a+b);const m=32000/5000+b;$('tp').style.width=a/m*100+'%';$('tp').textContent=a/m>.1?'Prefill':'';$('td').style.width=b/m*100+'%'}
+$('pl').oninput=$('pr').oninput=phases;phases();
+
+/* ---------- order ---------- */
+const INS='You are a helpful campus assistant . Answer briefly and politely .'.split(' '),A='User : Ana . Time : 10:41 .'.split(' '),B='User : Ben . Time : 10:42 .'.split(' '),QA='Where is the library ?'.split(' '),QB='Where can I park ?'.split(' ');
+function order(good){const a=good?[...INS,...A,...QA]:[...A,...INS,...QA],b=good?[...INS,...B,...QB]:[...B,...INS,...QB];let n=0;while(a[n]===b[n])n++;
+  const row=(x,f)=>x.map((w,i)=>`<span class="${f(i)}">${w}</span>`).join('');
+  $('reqs').innerHTML=`<div><b>First request</b>${row(a,()=>'')}</div><div><b>Second request</b>${row(b,i=>i<n?'hit':'miss')}</div>`;
+  $('reuse').textContent=`${n} of ${b.length} words reused. ${good?'With a real system prompt of a few thousand tokens, almost all of it would be.':'The instructions are identical, but the name comes before them, so they’re worked out again.'}`;
+  $('good').setAttribute('aria-pressed',good);$('bad').setAttribute('aria-pressed',!good)}
+$('good').onclick=()=>order(true);$('bad').onclick=()=>order(false);order(true);
+
+/* ---------- memory calculator ---------- */
+const MD=[['Llama 3.1 8B',8,32,8],['Llama 3.1 70B',70,80,8],['Qwen3 235B',235,94,4],['Llama 3.1 405B',405,126,8]],LEN=[1000,2000,4000,8000,16000,32000,64000,128000];  // billions of weights, blocks, key/value heads; 128 numbers per head
+$('cm').innerHTML=MD.map((m,i)=>`<option value="${i}">${m[0]}</option>`).join('');
+const gb=x=>x>=100?num(Math.round(x))+' GB':x>=1?x.toFixed(1)+' GB':Math.round(x*1000)+' MB';
+function calc(){const [n,w,l,h]=MD[$('cm').value],G=+$('cg').value*$('cn').value,wt=w*$('cw').value,per=2*l*h*128*$('ck').value,len=LEN[$('cl').value],chat=per*len/1e9,free=G*.9-wt,c=Math.max(0,Math.floor(free/chat));
+  $('cll').textContent=`Longest chat: ${num(len)} tokens`;$('k1').textContent=num(c);$('k2').textContent=gb(chat);$('k3').textContent=Math.round(per/1024)+' KB';
+  $('mw').style.width=Math.min(100,wt/G*100)+'%';$('mk').style.width=Math.max(0,Math.min(90,free/G*100))+'%';
+  $('warn').textContent=free<=0?`${n} needs ${gb(wt)} for its weights alone, which doesn’t fit here. Add GPUs or lower the precision.`:c<1?'The model fits, but there is no room for even one chat this long.':`The weights take ${gb(wt)} of ${num(G)} GB. ${gb(free)} is left for the cache.`}
+['cm','cw','cg','cn','ck'].forEach(i=>$(i).onchange=calc);$('cl').oninput=calc;calc();
+}
+</script>
+</body>
+</html>

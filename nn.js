@@ -64,6 +64,30 @@ const NN = (() => {
     }
     return { logits: lens[L], attn, score, lens };
   }
+  // The KV cache: saved keys and values for every word so far, in every block.
+  const newCache = () => ({ t: 0, ops: 0, k: Array.from({ length: L }, () => []), v: Array.from({ length: L }, () => []) });
+  // Process ONE new word. Only its own query, key and value are computed; everything older is read from the cache.
+  function extend(name, c, id) {
+    const P = weights(name), t = c.t, x = new Float32Array(d);
+    for (let i = 0; i < d; i++) x[i] = P.tok[id * d + i] + P.pos[t * d + i];
+    for (let l = 0; l < L; l++) {
+      const n = norm(x, 1, P['ag' + l], P['ab' + l]), q = mul(n, 1, P['q' + l], d, d), mix = new Float32Array(d);
+      c.k[l].push(mul(n, 1, P['k' + l], d, d)); c.v[l].push(mul(n, 1, P['v' + l], d, d));
+      for (let j = 0; j < h; j++) {
+        const s = c.k[l].map(k => { let z = 0; for (let i = j * dh; i < (j + 1) * dh; i++) z += q[i] * k[i]; return z / Math.sqrt(dh); });
+        softmax(s).forEach((w, u) => { for (let i = j * dh; i < (j + 1) * dh; i++) mix[i] += w * c.v[l][u][i]; });
+      }
+      add(x, mul(mix, 1, P['o' + l], d, d));
+      const f = mul(norm(x, 1, P['mg' + l], P['mb' + l]), 1, P['f' + l], d, 4 * d);
+      for (let i = 0; i < f.length; i++) f[i] = Math.max(0, f[i] + P['fb' + l][i]);
+      const g = mul(f, 1, P['g' + l], 4 * d, d);
+      for (let i = 0; i < d; i++) g[i] += P['gb' + l][i];
+      add(x, g);
+      c.ops += 12 * d * d + 2 * (t + 1) * d; // multiplications: 4 square matrices, 2 feed-forward, scores and mixing
+    }
+    c.t++; c.ops += vocab.length * d;
+    return read(P, x, 1, 0);
+  }
   const encode = s => s.trim().split(/\s+/).map(w => ID[w]);
   const top = (p, n) => p.map((v, i) => [vocab[i], v, i]).sort((a, b) => b[1] - a[1]).slice(0, n);
   function write(name, ids, n, pick = p => p.indexOf(Math.max(...p)), t = 1) {
@@ -72,5 +96,5 @@ const NN = (() => {
     return out;
   }
   const sample = p => { let r = Math.random(); for (let i = 0; i < p.length; i++) if ((r -= p[i]) < 0) return i; return 0; };
-  return { vocab, ID, cfg, weights, run, encode, softmax, top, write, sample };
+  return { vocab, ID, cfg, weights, run, newCache, extend, encode, softmax, top, write, sample };
 })();
